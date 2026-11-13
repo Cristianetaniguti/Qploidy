@@ -49,7 +49,7 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("ll_em", "ll_hist"))
 #' @param min_het_frac Numeric in [0,1]. Threshold for the fraction of BAF values in \code{het_range} considered heterozygous. If the observed heterozygous fraction exceeds this value, CN=1 is excluded from \code{cn_grid} during BAF model selection and per-window likelihood computation, as a meaningful proportion of heterozygous loci makes haploid (CN=1) implausible. Default \code{0.01}.
 #' @param het_range Numeric vector of length 2. BAF interval used to define heterozygous loci (default \code{c(0.05, 0.95)}). Used by the \code{min_het_frac} filter and by \code{plot_heterozygosity}.
 #' @param dosage_threshold Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0.6}.
-#' @param z_no_baf_scale Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.
+#' @param z_no_baf_scale Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.
 #' @param hom_z_sigma_inflate Numeric >= 1. Two-tier correction for reference-bias-driven z elevation in windows with no BAF support (\code{w_baf == 0}). (1) During decoding: sigma is multiplied by this factor for \code{w_baf == 0} windows, widening the z-emission. (2) Post-decoding override: for chromosomes where \emph{every} window has \code{w_baf == 0}, the chromosome mean z is compared to the sample-baseline mu; if the deviation is within \code{hom_z_sigma_inflate * sigma} the entire chromosome is overridden to the sample-mode CN (reference bias); larger deviations keep the decoded CN (genuine change). Default \code{1.5}. Set to \code{1} to disable both corrections.
 #' @param sex_system Character. Sex-determination system of the species: \code{"none"} (default, all chromosomes treated as autosomes), \code{"XY"}, \code{"ZW"}, \code{"X0"}, or \code{"haplodiploid"} (see \code{\link{karyotype_notation}} for how sex is inferred in each system). It does not change the HMM; it is stored in \code{params} so that \code{\link{karyotype_notation}}, \code{\link{plot_karyotype}}, and \code{\link{count_types}} use it by default.
 #' @param sex_chr Named list mapping sex-chromosome groups to chromosome IDs in the data, e.g. \code{list(X = "ChrX", Y = "ChrY", PAR = "ChrX_PAR")}. Allowed names: \code{X}, \code{Y}, \code{PAR} for \code{"XY"}; \code{Z}, \code{W}, \code{PAR} for \code{"ZW"}; \code{X} for \code{"X0"}; not used for \code{"none"} or \code{"haplodiploid"}. \code{X}/\code{Z} and \code{Y}/\code{W} hold markers specific to that chromosome; \code{PAR} holds pseudoautosomal markers. For \code{"XY"}/\code{"ZW"}, \code{Y} (or \code{W}) or both \code{X} (or \code{Z}) and \code{PAR} are required. Stored in \code{params} together with \code{sex_system}. Default \code{NULL}.
@@ -75,6 +75,8 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("ll_em", "ll_hist"))
 #'         \item \code{z} - mean z per window
 #'         \item \code{w_baf} - weight applied to the BAF emission (0-1)
 #'         \item \code{CN_call} - Viterbi copy-number call (factor/integer)
+#'         \item \code{CN_reliability} - probability-like score that the call is correct (see the \code{CN reliability} section)
+#'         \item \code{rel_baf_support}, \code{rel_baf_agree}, \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf}, \code{rel_depth_fit} - components of \code{CN_reliability}
 #'         \item \code{post_max} - posterior probability of the called state
 #'         \item \code{post_CN<k>} - posterior probability for each state in \code{cn_grid}
 #'       }
@@ -100,6 +102,20 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("ll_em", "ll_hist"))
 #' \strong{Emissions.} For state \code{c} (copy number), the z-emission is \eqn{\mathcal{N}(\mu_c, \sigma^2)}, where \eqn{\sigma} is a single standard deviation shared across all CN states (it is not scaled per state, even though depth variance is in reality expected to increase with copy number). The BAF emission is a multinomial log-likelihood comparing the observed BAF histogram to a state-specific template (a "comb" with peaks at \eqn{d/c}). Windows with few heterozygotes are down-weighted via \code{w_baf} (derived from \code{n_het}). The combined per-window, per-state log-likelihood is a tempered log-product, \code{llz + w_baf * llb}: the z emission always contributes fully, assuming conditional independence of z and BAF given the CN state, while the BAF emission's evidence is scaled down (tempered) by \code{w_baf} when fewer heterozygotes support it.
 #'
 #' \strong{Numerical safety.} The implementation guards against non-finite emissions, enforces stochastic \code{A} rows, and lower-bounds \code{sigma}.
+#'
+#' @section CN reliability:
+#' \code{CN_reliability} is meant to be read as the probability that the window's CN call is correct. \code{post_max} alone is not suited for this: it is close to 1 for most windows, including wrong calls, because it only measures how well the called state beats the other states under the fitted model. \code{CN_reliability} multiplies it by checks of the evidence behind the call:
+#' \deqn{CN\_reliability = post\_max \times [s \cdot agree \cdot fit + (1 - s) \cdot z\_no\_baf\_scale \cdot depth \cdot sample\_baf] \times depth\_fit}
+#' Each term is returned as a column of \code{by_window}:
+#' \itemize{
+#'   \item \code{rel_baf_support} (\eqn{s}) - share of the score resting on BAF: \code{min(1, n_het / 30)}.
+#'   \item \code{rel_baf_agree} - 1 when the heterozygous BAFs fit the peaks of the called CN at least as well as those of any other CN in \code{cn_grid}; falls to 0.3 when another CN clearly fits better. Evaluated over runs of consecutive windows with the same call.
+#'   \item \code{rel_baf_fit} - 1 when the heterozygous BAFs sit tightly on the peaks expected for the called CN, falling to 0 when they are no better than noise (dispersed BAF).
+#'   \item \code{rel_depth} - posterior of the called CN from the window's own z, with a prior of 0.9 on the sample's most common CN. A depth-only call that departs from the baseline needs a clear depth shift to score high.
+#'   \item \code{rel_sample_baf} - agreement and fit computed once for the sample's most common CN over all well-supported windows; lowers depth-only calls when the rest of the genome does not back the baseline ploidy.
+#'   \item \code{rel_depth_fit} - 1 when the window z is within 2.5 standard deviations of the mean of the called state, decaying beyond.
+#' }
+#' A call supported by BAF and depth scores up to 1; a call supported by depth only scores at most \code{z_no_baf_scale}; a call contradicted by BAF scores 0.3 or less; a sample with dispersed BAF or a baseline ploidy not backed by BAF scores low in every window. In simulations the score is conservative in its middle range: calls scoring 0.1-0.85 were correct more often than the score suggests.
 #'
 #' @section Required helpers:
 #' This function calls \code{\link{generate_baf_template}}, \code{\link{baf_log_likelihood}}, \code{\link{logsumexp}}, and \code{\link{em_hmm_cn}} which must be available in your package/namespace.
@@ -165,7 +181,7 @@ hmm_estimate_CN <- function(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0.6,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   cn0_background_frac = 0,
   sex_system = c("none", "XY", "ZW", "X0", "haplodiploid"),
@@ -483,6 +499,8 @@ hmm_estimate_CN <- function(
         w_baf = 1,
         CN_call = cn_call,
         CN_reliability = post_max,
+        rel_baf_support = NA_real_, rel_baf_agree = NA_real_, rel_baf_fit = NA_real_,
+        rel_depth = NA_real_, rel_sample_baf = NA_real_, rel_depth_fit = NA_real_,
         post_max = post_max,
         stringsAsFactors = FALSE
       ),
@@ -1132,58 +1150,17 @@ hmm_estimate_CN <- function(
     }
   }
 
-  # CN_reliability: joint confidence combining four components:
-  #   post_max   - HMM posterior certainty for the called state
-  #   baf_info   - BAF informativeness: 1 - normalised Shannon entropy of a
-  #                10-bin BAF histogram on [0,1] per window.  Values are clipped
-  #                to [0,1] before binning so ratio columns are handled safely.
-  #                Uniform/dispersed BAF -> 0; peaks at heterozygous positions -> 1.
-  #                Windows with no BAF data use z_no_baf_scale as the floor.
-  #   zbaf_agree - per-window z vs BAF agreement: 1 - total variation distance
-  #                between the softmax of llz_mat and softmax of llb_mat for that
-  #                window (both available from the gating block). 1 = identical
-  #                distributions; 0 = completely opposite. Windows with w_baf==0
-  #                or when gating is skipped (z_only/baf_only/K==1) default to 1.
-  #   w_baf_norm - existing BAF-weight scaling (unchanged)
-  w_baf_use <- if (z_only) rep(0, W) else w_baf
-  w_baf_norm <- pmax(z_no_baf_scale, pmin(1, w_baf_use / baf_weight))
-
-  # --- baf_info: normalised BAF entropy per window ---
-  baf_entropy_bins <- 10L
-  baf_breaks <- seq(0, 1, length.out = baf_entropy_bins + 1L)
-  baf_info <- vapply(seq_len(W), function(i) {
-    if (isTRUE(is.na(w_baf_use[i])) || isTRUE(w_baf_use[i] == 0)) return(z_no_baf_scale)
-    bv <- baf_list[[i]]
-    bv <- pmax(0, pmin(1, bv[is.finite(bv)]))  # clip to [0,1]; handles ratio columns
-    if (length(bv) == 0L) return(z_no_baf_scale)
-    counts <- tabulate(findInterval(bv, baf_breaks, rightmost.closed = TRUE),
-                       nbins = baf_entropy_bins)
-    s <- sum(counts)
-    if (s == 0L) return(z_no_baf_scale)
-    p <- counts[counts > 0L] / s
-    H <- -sum(p * log(p))           # Shannon entropy (nats)
-    H_max <- log(baf_entropy_bins)  # entropy of uniform distribution
-    max(0, min(1, 1 - H / H_max))  # 0 = uniform/dispersed, 1 = perfectly peaked
-  }, numeric(1L))
-
-  # --- zbaf_agree: per-window z vs BAF posterior agreement ---
-  # Uses llz_mat and llb_mat computed in the gating block above.
-  # Softmax each row independently, then take 1 - total variation distance.
-  if (!z_only && !baf_only && K > 1 && exists("llz_mat") && exists("llb_mat")) {
-    softmax_row <- function(x) { x <- x - max(x); e <- exp(x); e / sum(e) }
-    zbaf_agree <- vapply(seq_len(W), function(i) {
-      if (isTRUE(is.na(w_baf_use[i])) || isTRUE(w_baf_use[i] == 0)) return(1)
-      pz <- softmax_row(llz_mat[i, ])
-      pb <- softmax_row(llb_mat[i, ])
-      if (!all(is.finite(pz)) || !all(is.finite(pb))) return(1)
-      1 - 0.5 * sum(abs(pz - pb))  # 1 - total variation distance; in [0,1]
-    }, numeric(1L))
-  } else {
-    zbaf_agree <- rep(1, W)
-  }
-
-  CN_reliability <- post_max * baf_info * zbaf_agree * w_baf_norm
-  CN_reliability[!is.finite(CN_reliability)] <- NA_real_
+  # CN_reliability: probability-like score that the call is correct; see
+  # cn_reliability_score() for the components.
+  rel <- cn_reliability_score(
+    post_max = post_max, cn_call = cn_call, chr = win_df$Chr,
+    n_snps = win_df$n_snps, z = z,
+    mu = if (baf_only) NULL else mu, sig = sig, cn_grid = cn_grid,
+    n_het = if (z_only) NULL else n_het_window,
+    baf_list = if (z_only) NULL else baf_list,
+    z_no_baf_scale = z_no_baf_scale
+  )
+  CN_reliability <- rel$CN_reliability
 
   vmsg("CN path decoded", verbose = verbose, level = 1, type = ">>")
 
@@ -1203,6 +1180,12 @@ hmm_estimate_CN <- function(
       w_baf = if (z_only) 0 else w_baf,
       CN_call = cn_call,
       CN_reliability = CN_reliability,
+      rel_baf_support = rel$rel_baf_support,
+      rel_baf_agree = rel$rel_baf_agree,
+      rel_baf_fit = rel$rel_baf_fit,
+      rel_depth = rel$rel_depth,
+      rel_sample_baf = rel$rel_sample_baf,
+      rel_depth_fit = rel$rel_depth_fit,
       post_max = post_max,
       stringsAsFactors = FALSE
     ),
@@ -1217,7 +1200,10 @@ hmm_estimate_CN <- function(
         Sample = sample_id, Chr = cn0_win_df$Chr, WindowID = cn0_win_df$WindowID,
         Start = cn0_win_df$Start, End = cn0_win_df$End, n_snps = cn0_win_df$n_snps,
         n_het = NA_integer_, z = NA_real_, w_baf = NA_real_,
-        CN_call = NA_integer_, CN_reliability = NA_real_, post_max = NA_real_,
+        CN_call = NA_integer_, CN_reliability = NA_real_,
+        rel_baf_support = NA_real_, rel_baf_agree = NA_real_, rel_baf_fit = NA_real_,
+        rel_depth = NA_real_, rel_sample_baf = NA_real_, rel_depth_fit = NA_real_,
+        post_max = NA_real_,
         stringsAsFactors = FALSE
       ),
       cn0_post

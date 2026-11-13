@@ -66,7 +66,7 @@ cn_grid <- c(2, 3, 4, 5, 6)
 ploidy_standardization <- 4
 
 # Quality thresholds for filter_hmm_CN
-min_CN_reliability <- 0.25
+min_CN_reliability <- 0.5
 min_post_max <- 0.6
 
 # Output file prefix for exported results
@@ -171,18 +171,20 @@ p <- plot_cn_track(hmm_CN = res,
 p$arranged
 ```
 
-The CN segments in the bottom track are coloured by `CN_reliability`, a joint confidence score
-calculated as `post_max × normalized_w_baf`. It summarises both the HMM's certainty about the
-called CN state and whether the call was supported by BAF evidence:
+The CN segments in the bottom track are coloured by `CN_reliability`, to be read as the
+probability that the call is correct. It starts from the HMM posterior (`post_max`) and multiplies
+it by checks of the evidence behind the call (see the
+[CN reliability tutorial](CN_reliability_tutorial.html)):
 
-- **Range 0–1**: a score of `1` means the HMM assigned the highest posterior to the called CN
-  state *and* the window contains enough heterozygous markers for BAF support to also be
-  confident.
-- **Low values near 0**: the call relies almost entirely on Z-score (total depth) because the
-  window lacks heterozygous markers (`w_baf ≈ 0`). By default, such windows are capped at
-  `0.25 × post_max`, so even a perfect HMM call cannot exceed 0.25 without BAF evidence.
-- **Interpreting the plot**: bright segments indicate high-confidence calls backed by both
-  signals; faded segments warrant manual inspection. Use `filter_hmm_CN(min_CN_reliability = ...)`
+- **About 0.99**: BAF peaks and depth both support the called CN.
+- **Up to 0.9**: the window has no heterozygous markers, so the call rests on depth alone
+  (`z_no_baf_scale`). A depth-only gain or loss needs a clear depth shift to score high.
+- **0.3 or less**: the BAF fits another CN better than the one called.
+- **Low throughout a sample or segment**: the BAF is too dispersed to show peaks, or the
+  sample's baseline ploidy is not backed by its BAF.
+- **Interpreting the plot**: bright segments are calls backed by the evidence; faded segments
+  warrant manual inspection. The `rel_*` columns of `by_window` show which check lowered a
+  score. Use `filter_hmm_CN(min_CN_reliability = ...)`
   in the [Filter by CN Call Quality Metrics](#filter-by-cn-call-quality-metrics) section to
   mask low-confidence windows before export.
 
@@ -219,10 +221,10 @@ treated as missing by all downstream plotting and export functions.
 
 The two most commonly used thresholds are:
 
-* `min_CN_reliability` — joint confidence combining HMM posterior probability and BAF weight.
-  A value of `0` means no BAF evidence at all; `1` means full BAF support with a confident HMM call.
-  Windows supported only by Z-score cannot exceed `z_no_baf_scale × post_max` in reliability
-  (default cap = `0.25 × post_max`).
+* `min_CN_reliability` — minimum `CN_reliability`, the probability-like score that the call is
+  correct. The default `0.5` removes calls contradicted by BAF and windows of failed samples.
+  Calls supported by depth only (no heterozygous markers) score at most `z_no_baf_scale`
+  (default `0.9`), so a threshold above that (e.g. `0.95`) keeps only BAF-supported calls.
 * `min_post_max` — the raw HMM posterior probability for the called CN state, regardless of BAF
   support. Useful when you want to retain Z-score-only calls but still discard low-confidence HMM
   calls.

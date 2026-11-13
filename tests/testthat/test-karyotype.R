@@ -791,6 +791,13 @@ test_that("count_types, plot_karyotype and compare_cn_track_summary report Y dep
   expect_equal(lyr$data$check[match(c("M (XXYY)", "? (?)"), lyr$data$lbl)], c(FALSE, TRUE))
   expect_equal(lyr$aes_params$colour[lyr$data$lbl == "? (?)"], "#cb181d")
   expect_match(g$labels$caption, "Red Sex labels")
+  # show_sex_caption = FALSE drops the caption but keeps the red label
+  g_nc <- compare_cn_track_summary(hmm, show_sex_caption = FALSE)
+  expect_null(g_nc$labels$caption)
+  lyr_nc <- Filter(function(l) is.data.frame(l$data) && "check" %in% names(l$data),
+                   g_nc$layers)[[1]]
+  expect_equal(lyr_nc$aes_params$colour[lyr_nc$data$lbl == "? (?)"], "#cb181d")
+  expect_error(compare_cn_track_summary(hmm, show_sex_caption = NA), "TRUE or FALSE")
   # no caption when nothing needs checking
   ok <- hmm; ok$by_window <- bw[bw$Sample == "M", ]; ok$params_samples <- ok$params_samples["M"]
   expect_null(compare_cn_track_summary(ok)$labels$caption)

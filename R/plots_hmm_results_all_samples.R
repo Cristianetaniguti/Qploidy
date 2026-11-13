@@ -428,6 +428,10 @@ compare_cn_track <- function(hmm_CN,
 #'   disagrees (\code{SexChr == "?"} or \code{SexChrConsistent == FALSE} in
 #'   \code{\link{karyotype_notation}}, e.g. \code{"M (?)"}: Y present but
 #'   PAR == X) are labelled in red and explained in the caption.
+#' @param show_sex_caption Logical. When \code{TRUE} (default), a caption
+#'   explaining the red Sex labels is added if any sample has disagreeing
+#'   sex-chromosome evidence. Set to \code{FALSE} to omit the caption; the
+#'   labels stay red and bold.
 #'
 #' @return A \code{ggplot} object.
 #'
@@ -444,9 +448,14 @@ compare_cn_track_summary <- function(hmm_CN,
                              filter_type     = NULL,
                              filter_cn       = NULL,
                              sex_system,
-                             sex_chr) {
+                             sex_chr,
+                             show_sex_caption = TRUE) {
 
   stopifnot(inherits(hmm_CN, "hmm_CN"))
+  if (!is.logical(show_sex_caption) || length(show_sex_caption) != 1L ||
+        is.na(show_sex_caption)) {
+    stop("`show_sex_caption` must be TRUE or FALSE.")
+  }
 
   # Missing = stored in params; explicit NULL/"none" = disabled
   if (missing(sex_system)) {
@@ -677,7 +686,7 @@ compare_cn_track_summary <- function(hmm_CN,
     ) +
     coord_cartesian(clip = "off") +
     labs(x = NULL, y = NULL,
-         caption = if (sex_check)
+         caption = if (sex_check && show_sex_caption)
            paste("Red Sex labels: sex-chromosome evidence disagrees",
                  "(Y/W depth vs PAR and X/Z copy number); inspect with plot_karyotype().")) +
     theme_bw(base_size = 10) +

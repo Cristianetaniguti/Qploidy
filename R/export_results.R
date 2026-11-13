@@ -2,27 +2,52 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("CN_mode",
   "V1", "V2", "V4", "V5", "V8", ".__w__",
   "post_CN1", "post_CN2", "post_CN3", "post_CN4", "post_CN5", "post_CN6"))
 
-#' Summarize copy number mode and posterior probability
+#' Summarize copy number mode and CN reliability
 #'
-#' Summarizes the mode of copy number calls and the mean maximum posterior probability per sample,
-#' chromosome, or chromosome arm. Handles input as a data.frame or hmm_CN object.
+#' Summarizes the mode of copy number calls and the mean and minimum
+#' `CN_reliability` of the windows per sample, chromosome, or chromosome arm.
+#' Handles input as a data.frame or hmm_CN object.
 #'
-#' @param df Data.frame or hmm_CN object containing windowed CN calls and posterior probabilities.
+#' @param df Data.frame or hmm_CN object containing windowed CN calls and
+#'   their `CN_reliability`.
 #' @param level Character. Summarization level: 'sample', 'chromosome', or 'chromosome-arm'.
 #' @param centromeres Optional. Named numeric vector or data.frame with centromere positions (required for chromosome-arm).
 #' @param cn_col Character. Column name for CN calls (default: 'CN_call').
-#' @param post_col Character. Column name for maximum posterior probability (default: 'post_max').
+#' @param post_col Deprecated and ignored. The summary no longer reports the
+#'   mean maximum posterior probability; use `rel_col`.
+#' @param rel_col Character. Column name for the CN reliability score
+#'   (default: 'CN_reliability').
 #'
-#' @return Data.frame with columns for sample, chromosome (and arm if requested), CN mode, mean max posterior, and window count.
+#' @return Data.frame with columns `Sample`, `Chr` (and `chrID.1`, `chrID.2`
+#'   for chromosome arms), `CN_mode`, `mean_CN_reliability`,
+#'   `min_CN_reliability` and `n_windows`. Windows with missing reliability
+#'   (e.g. masked by [filter_hmm_CN()]) are ignored in the mean and minimum;
+#'   both are `NA` when `rel_col` is not in the data or every value in the
+#'   group is missing.
 #'
+#' @examples
+#' bw <- data.frame(
+#'   Sample = "S1", Chr = rep(c("Chr1", "Chr2"), each = 3),
+#'   Start = rep(c(1, 101, 201), 2), End = rep(c(100, 200, 300), 2),
+#'   CN_call = c(4, 4, 4, 5, 5, 4),
+#'   CN_reliability = c(0.99, 0.98, 0.97, 0.95, 0.9, 0.3)
+#' )
+#' summarize_cn_mode(bw, level = "chromosome")
+#' summarize_cn_mode(bw, level = "sample")
 #'
 #' @export
 summarize_cn_mode <- function(df,
                               level = c("sample", "chromosome", "chromosome-arm"),
                               centromeres = NULL,
                               cn_col = "CN_call",
-                              post_col = "post_max") {
+                              post_col = NULL,
+                              rel_col = "CN_reliability") {
   level <- match.arg(level)
+  if (!is.null(post_col)) {
+    warning("`post_col` is deprecated and ignored: summarize_cn_mode() now ",
+            "returns `mean_CN_reliability` and `min_CN_reliability` ",
+            "(see `rel_col`) instead of `mean_max_prob`.")
+  }
 
   # unwrap if hmm_CN-like object with $by_window
   dat <- if (is.data.frame(df)) df else if (!is.null(df$by_window) && is.data.frame(df$by_window)) df$by_window else
@@ -36,8 +61,9 @@ summarize_cn_mode <- function(df,
   if (!is.numeric(dat[[cn_col]]) && !is.integer(dat[[cn_col]])) {
     stop(sprintf("Column '%s' must be numeric/integer.", cn_col))
   }
-  if (post_col %in% names(dat) && any(!is.na(dat[[post_col]])) && !is.numeric(dat[[post_col]])) {
-    stop(sprintf("Column '%s' must be numeric.", post_col))
+  has_rel <- rel_col %in% names(dat)
+  if (has_rel && any(!is.na(dat[[rel_col]])) && !is.numeric(dat[[rel_col]])) {
+    stop(sprintf("Column '%s' must be numeric.", rel_col))
   }
 
   dat <- as.data.frame(dat)
@@ -89,15 +115,13 @@ summarize_cn_mode <- function(df,
 
   out <- lapply(grouped, function(idx) {
     g <- dat[idx, , drop = FALSE]
+    rel <- if (has_rel) g[[rel_col]][!is.na(g[[rel_col]])] else numeric(0)
     row <- list(
-      Sample        = g$Sample[1],
-      CN_mode       = mode(g[[cn_col]]),
-      mean_max_prob = if (post_col %in% names(g) && any(!is.na(g[[post_col]]))) {
-        mean(g[[post_col]], na.rm = TRUE)
-      } else {
-        NA_real_
-      },
-      n_windows     = nrow(g)
+      Sample              = g$Sample[1],
+      CN_mode             = mode(g[[cn_col]]),
+      mean_CN_reliability = if (length(rel)) mean(rel) else NA_real_,
+      min_CN_reliability  = if (length(rel)) min(rel) else NA_real_,
+      n_windows           = nrow(g)
     )
     if ("Chr" %in% group_vars)     row$Chr      <- g$Chr[1]
     if ("chrID.1" %in% group_vars) row$chrID.1  <- g$chrID.1[1]
@@ -110,7 +134,7 @@ summarize_cn_mode <- function(df,
   want <- c("Sample",
             if (level %in% c("chromosome", "chromosome-arm")) "Chr",
             if (level == "chromosome-arm") c("chrID.1", "chrID.2"),
-            "CN_mode", "mean_max_prob", "n_windows")
+            "CN_mode", "mean_CN_reliability", "min_CN_reliability", "n_windows")
   res <- res[want]
 
   rownames(res) <- NULL
@@ -126,7 +150,9 @@ summarize_cn_mode <- function(df,
 #' @param qploidy_area_ploidy_estimation Object containing area-based ploidy matrices.
 #' @param level Character. Merge level: 'chromosome', 'chromosome-arm', or 'sample'.
 #'
-#' @return Data.frame with merged columns: sample, chromosome, HMM CN mode, area-based CN, confidence metrics, and window count.
+#' @return Data.frame with columns `Sample`, `Chr`, `CN_HMM`, `CN_area`,
+#'   `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`
+#'   and `HMM_n_windows`.
 #'
 #' @importFrom dplyr rename
 #' @importFrom tidyr pivot_longer as_tibble
@@ -156,7 +182,8 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
     est_diff_long   <- mat_long(diff_mat,   "area_diff_prob")
     est_long <- merge(est_ploidy_long, est_diff_long, by = c("Sample", "Chr"), all = TRUE, sort = FALSE)
 
-    # hmm_summarized is expected to have CN_mode, mean_max_prob, n_windows from summarize_cn_mode()
+    # hmm_summarized is expected to have CN_mode, mean_CN_reliability,
+    # min_CN_reliability, n_windows from summarize_cn_mode()
     out <- merge(hmm_summarized, est_long, by = c("Sample", "Chr"), all.x = TRUE, sort = FALSE)
 
   } else if (level == "chromosome-arm") {
@@ -194,16 +221,19 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
   }
 
   # ---- Rename to requested schema ----
-  # From summarize_cn_mode(): CN_mode -> CN_HMM; mean_max_prob -> HMM_max_prob; n_windows -> HMM_n_windows
+  # From summarize_cn_mode(): CN_mode -> CN_HMM; n_windows -> HMM_n_windows;
+  # the reliability summaries get the HMM_ prefix
   rename_map <- c(CN_mode = "CN_HMM",
-                  mean_max_prob = "HMM_max_prob",
+                  mean_CN_reliability = "HMM_mean_CN_reliability",
+                  min_CN_reliability = "HMM_min_CN_reliability",
                   n_windows = "HMM_n_windows")
   for (old in names(rename_map)) {
     if (old %in% names(out)) names(out)[names(out) == old] <- rename_map[[old]]
   }
 
   # Ensure all columns exist and ordered as requested
-  want <- c("Sample", "Chr", "CN_HMM", "CN_area", "HMM_max_prob", "area_diff_prob", "HMM_n_windows")
+  want <- c("Sample", "Chr", "CN_HMM", "CN_area", "HMM_mean_CN_reliability",
+            "HMM_min_CN_reliability", "area_diff_prob", "HMM_n_windows")
   missing <- setdiff(want, names(out))
   for (m in missing) out[[m]] <- NA
   out <- out[want]

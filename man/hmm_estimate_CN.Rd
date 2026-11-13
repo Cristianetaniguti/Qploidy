@@ -42,7 +42,7 @@ hmm_estimate_CN(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0.6,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   cn0_background_frac = 0,
   sex_system = c("none", "XY", "ZW", "X0", "haplodiploid"),
@@ -130,7 +130,7 @@ mixture before renormalization. Default FALSE.}
 
 \item{dosage_threshold}{Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0.6}.}
 
-\item{z_no_baf_scale}{Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.}
+\item{z_no_baf_scale}{Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.}
 
 \item{hom_z_sigma_inflate}{Numeric >= 1. Two-tier correction for reference-bias-driven z elevation in windows with no BAF support (\code{w_baf == 0}). (1) During decoding: sigma is multiplied by this factor for \code{w_baf == 0} windows, widening the z-emission. (2) Post-decoding override: for chromosomes where \emph{every} window has \code{w_baf == 0}, the chromosome mean z is compared to the sample-baseline mu; if the deviation is within \code{hom_z_sigma_inflate * sigma} the entire chromosome is overridden to the sample-mode CN (reference bias); larger deviations keep the decoded CN (genuine change). Default \code{1.5}. Set to \code{1} to disable both corrections.}
 
@@ -166,6 +166,8 @@ An object of class \code{hmm_CN}, a list with two elements:
         \item \code{z} - mean z per window
         \item \code{w_baf} - weight applied to the BAF emission (0-1)
         \item \code{CN_call} - Viterbi copy-number call (factor/integer)
+        \item \code{CN_reliability} - probability-like score that the call is correct (see the \code{CN reliability} section)
+        \item \code{rel_baf_support}, \code{rel_baf_agree}, \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf}, \code{rel_depth_fit} - components of \code{CN_reliability}
         \item \code{post_max} - posterior probability of the called state
         \item \code{post_CN<k>} - posterior probability for each state in \code{cn_grid}
       }
@@ -200,6 +202,22 @@ chromosomes/batches.
 
 \strong{Numerical safety.} The implementation guards against non-finite emissions, enforces stochastic \code{A} rows, and lower-bounds \code{sigma}.
 }
+\section{CN reliability}{
+
+\code{CN_reliability} is meant to be read as the probability that the window's CN call is correct. \code{post_max} alone is not suited for this: it is close to 1 for most windows, including wrong calls, because it only measures how well the called state beats the other states under the fitted model. \code{CN_reliability} multiplies it by checks of the evidence behind the call:
+\deqn{CN\_reliability = post\_max \times [s \cdot agree \cdot fit + (1 - s) \cdot z\_no\_baf\_scale \cdot depth \cdot sample\_baf] \times depth\_fit}
+Each term is returned as a column of \code{by_window}:
+\itemize{
+  \item \code{rel_baf_support} (\eqn{s}) - share of the score resting on BAF: \code{min(1, n_het / 30)}.
+  \item \code{rel_baf_agree} - 1 when the heterozygous BAFs fit the peaks of the called CN at least as well as those of any other CN in \code{cn_grid}; falls to 0.3 when another CN clearly fits better. Evaluated over runs of consecutive windows with the same call.
+  \item \code{rel_baf_fit} - 1 when the heterozygous BAFs sit tightly on the peaks expected for the called CN, falling to 0 when they are no better than noise (dispersed BAF).
+  \item \code{rel_depth} - posterior of the called CN from the window's own z, with a prior of 0.9 on the sample's most common CN. A depth-only call that departs from the baseline needs a clear depth shift to score high.
+  \item \code{rel_sample_baf} - agreement and fit computed once for the sample's most common CN over all well-supported windows; lowers depth-only calls when the rest of the genome does not back the baseline ploidy.
+  \item \code{rel_depth_fit} - 1 when the window z is within 2.5 standard deviations of the mean of the called state, decaying beyond.
+}
+A call supported by BAF and depth scores up to 1; a call supported by depth only scores at most \code{z_no_baf_scale}; a call contradicted by BAF scores 0.3 or less; a sample with dispersed BAF or a baseline ploidy not backed by BAF scores low in every window. In simulations the score is conservative in its middle range: calls scoring 0.1-0.85 were correct more often than the score suggests.
+}
+
 \section{Required helpers}{
 
 This function calls \code{\link{generate_baf_template}}, \code{\link{baf_log_likelihood}}, \code{\link{logsumexp}}, and \code{\link{em_hmm_cn}} which must be available in your package/namespace.

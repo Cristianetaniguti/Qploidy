@@ -9,7 +9,8 @@ count_types(
   chromosomes = NULL,
   samplesID = NULL,
   sex_system = NULL,
-  sex_chr = NULL
+  sex_chr = NULL,
+  min_mean_reliability = 0.5
 )
 }
 \arguments{
@@ -36,13 +37,25 @@ e.g. \code{list(X = "ChrX", Y = "ChrY", PAR = "ChrX_PAR")} (see
 \code{\link{karyotype_notation}} for the allowed names per system). When
 \code{NULL} (default), the value stored in the \code{hmm_CN}
 \code{params} is used if its \code{sex_system} matches.}
+
+\item{min_mean_reliability}{Numeric in \code{[0, 1]}. Samples whose mean
+\code{CN_reliability} over the windows used is lower than this value are
+listed in \code{$low_reliability}. Default \code{0.5}.}
 }
 \value{
 Invisibly returns a named list.  The top-level names are
   \code{"euploid"}, \code{"aneuploid"}, and \code{"segmental"}, each
   containing the sample IDs of that type.  A nested element \code{$by_cn}
   further splits those vectors by sample-level CN
-  (e.g. \code{result$by_cn[["2x"]]$euploid}). When \code{sex_system} is set,
+  (e.g. \code{result$by_cn[["2x"]]$euploid}). \code{$low_reliability}
+  holds the IDs of the classified samples whose mean \code{CN_reliability}
+  is below \code{min_mean_reliability}; their count is printed. These
+  samples stay in their type; the flag only marks their calls as ones to
+  inspect. The mean uses the windows left after the \code{chromosomes} and
+  \code{samplesID} filters and ignores windows with missing reliability
+  (e.g. masked by \code{\link{filter_hmm_CN}}). It is empty when
+  \code{by_window} has no \code{CN_reliability} column. When
+  \code{sex_system} is set,
   \code{$sex} is a \code{data.frame} with \code{Sample}, \code{Sex},
   \code{SexChr}, \code{SexChrConsistent}, \code{SexHetCN} (estimated Y/W
   copies), and \code{SexHetScore} (Y/W depth score, e.g.

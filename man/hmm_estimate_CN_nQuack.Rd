@@ -32,7 +32,7 @@ hmm_estimate_CN_nQuack(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   nQuack_dists = "normal",
   nQuack_type = "fixed",
@@ -98,7 +98,7 @@ hmm_estimate_CN_nQuack(
 
 \item{dosage_threshold}{Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0} (no filtering).}
 
-\item{z_no_baf_scale}{Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.}
+\item{z_no_baf_scale}{Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.}
 
 \item{hom_z_sigma_inflate}{Numeric >= 1. Two-tier correction for z-only evidence. (1) During decoding: sigma is multiplied by this factor for windows with \code{w_baf == 0}, widening the z-emission. (2) Post-decoding override: for each chromosome whose modal CN differs from the sample-mode CN (the mode over windows with BAF support), if the chromosome mean z is within \code{hom_z_sigma_inflate * sigma} of the sample-mode z mean, the whole chromosome is reset to the sample-mode CN, regardless of its BAF weight; larger deviations keep the decoded CN. Default \code{1.5}. Set to \code{1} to disable both corrections.}
 
@@ -152,8 +152,12 @@ An object of class \code{hmm_CN}, a list with:
   \describe{
     \item{\code{by_window}}{One row per window: \code{Sample}, \code{Chr},
       \code{WindowID}, \code{Start}, \code{End}, \code{n_snps}, \code{n_het},
-      \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability},
-      \code{post_max}, and \code{post_CN<k>} for each retained CN state.}
+      \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability} and
+      its components (\code{rel_baf_support}, \code{rel_baf_agree},
+      \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf},
+      \code{rel_depth_fit}; see the \code{CN reliability} section of
+      \code{\link{hmm_estimate_CN}}), \code{post_max}, and
+      \code{post_CN<k>} for each retained CN state.}
     \item{\code{by_marker}}{The marker-level input data with the window
       assignment (\code{.__w__}) and the window's \code{w_baf},
       \code{CN_call}, \code{post_max}, and \code{CN_reliability}.}

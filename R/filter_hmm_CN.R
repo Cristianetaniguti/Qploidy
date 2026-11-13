@@ -13,9 +13,14 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #' frame is also updated when present.
 #'
 #' @param hmm_CN An object of class \code{hmm_CN}.
-#' @param min_CN_reliability Numeric \[0,1\]. Minimum joint reliability score
-#'   (HMM posterior x BAF support). Default \code{0.15}. Particularly useful
-#'   for suppressing high-confidence z-only calls on all-homozygous windows.
+#' @param min_CN_reliability Numeric \[0,1\]. Minimum \code{CN_reliability},
+#'   the probability-like score that the call is correct (see the
+#'   \code{CN reliability} section of \code{\link{hmm_estimate_CN}}).
+#'   Default \code{0.5}. Calls supported by depth only score at most
+#'   \code{z_no_baf_scale} (default 0.9), so use a threshold above that value,
+#'   or \code{min_n_het}, to drop them. Results computed with Qploidy2 <= 1.25.1
+#'   use a different, much lower scale (most calls below 0.3) and need to be
+#'   re-estimated or filtered with a threshold chosen for that scale.
 #' @param min_post_max Numeric \[0,1\]. Minimum raw HMM posterior probability.
 #'   Use when you need a floor on the HMM's own confidence regardless of BAF.
 #'   Default \code{NULL} (no filter).
@@ -44,14 +49,14 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #' \dontrun{
 #' # Mask any window without BAF support and with low overall reliability
 #' filtered <- filter_hmm_CN(hmm_CN,
-#'                           min_CN_reliability = 0.3,
+#'                           min_CN_reliability = 0.5,
 #'                           min_w_baf          = 0.05,
 #'                           min_n_snps         = 20L)
 #' }
 #'
 #' @export
 filter_hmm_CN <- function(hmm_CN,
-                          min_CN_reliability = 0.15,
+                          min_CN_reliability = 0.5,
                           min_post_max       = NULL,
                           min_w_baf          = NULL,
                           min_n_snps         = NULL,
@@ -98,7 +103,8 @@ filter_hmm_CN <- function(hmm_CN,
 
   # ---- mask by_window ----
   post_cols  <- grep("^post_CN", names(bw), value = TRUE)
-  cols_to_na <- intersect(c("CN_call", "post_max", "CN_reliability", post_cols), names(bw))
+  rel_cols   <- grep("^rel_", names(bw), value = TRUE)
+  cols_to_na <- intersect(c("CN_call", "post_max", "CN_reliability", rel_cols, post_cols), names(bw))
   bw[fail, cols_to_na] <- NA
   hmm_CN$by_window <- bw
 
@@ -152,12 +158,23 @@ filter_hmm_CN <- function(hmm_CN,
 #'   \code{\link{karyotype_notation}} for the allowed names per system). When
 #'   \code{NULL} (default), the value stored in the \code{hmm_CN}
 #'   \code{params} is used if its \code{sex_system} matches.
+#' @param min_mean_reliability Numeric in \code{[0, 1]}. Samples whose mean
+#'   \code{CN_reliability} over the windows used is lower than this value are
+#'   listed in \code{$low_reliability}. Default \code{0.5}.
 #'
 #' @return Invisibly returns a named list.  The top-level names are
 #'   \code{"euploid"}, \code{"aneuploid"}, and \code{"segmental"}, each
 #'   containing the sample IDs of that type.  A nested element \code{$by_cn}
 #'   further splits those vectors by sample-level CN
-#'   (e.g. \code{result$by_cn[["2x"]]$euploid}). When \code{sex_system} is set,
+#'   (e.g. \code{result$by_cn[["2x"]]$euploid}). \code{$low_reliability}
+#'   holds the IDs of the classified samples whose mean \code{CN_reliability}
+#'   is below \code{min_mean_reliability}; their count is printed. These
+#'   samples stay in their type; the flag only marks their calls as ones to
+#'   inspect. The mean uses the windows left after the \code{chromosomes} and
+#'   \code{samplesID} filters and ignores windows with missing reliability
+#'   (e.g. masked by \code{\link{filter_hmm_CN}}). It is empty when
+#'   \code{by_window} has no \code{CN_reliability} column. When
+#'   \code{sex_system} is set,
 #'   \code{$sex} is a \code{data.frame} with \code{Sample}, \code{Sex},
 #'   \code{SexChr}, \code{SexChrConsistent}, \code{SexHetCN} (estimated Y/W
 #'   copies), and \code{SexHetScore} (Y/W depth score, e.g.
@@ -174,9 +191,15 @@ filter_hmm_CN <- function(hmm_CN,
 #' @export
 count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
                         sex_system = NULL,
-                        sex_chr = NULL) {
+                        sex_chr = NULL,
+                        min_mean_reliability = 0.5) {
 
   stopifnot(inherits(hmm_CN, "hmm_CN"))
+  if (!is.numeric(min_mean_reliability) || length(min_mean_reliability) != 1L ||
+        is.na(min_mean_reliability) || min_mean_reliability < 0 ||
+        min_mean_reliability > 1) {
+    stop("`min_mean_reliability` must be a single number between 0 and 1.")
+  }
   sex <- .resolve_sex_args(hmm_CN, sex_system, sex_chr)
   sex_system <- sex$sex_system
   sex_chr    <- sex$sex_chr
@@ -277,6 +300,18 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
                     ifelse(has_aneuploid, "aneuploid", "euploid"))
     )
 
+  # ---- samples with low mean CN reliability ----
+  low_rel <- character(0)
+  if ("CN_reliability" %in% names(bw)) {
+    ok <- !is.na(bw$CN_reliability) & bw$Sample %in% sample_class$Sample
+    mean_rel <- tapply(bw$CN_reliability[ok], as.character(bw$Sample[ok]), mean)
+    is_low <- sample_class$Sample[
+      as.character(sample_class$Sample) %in%
+        names(mean_rel)[mean_rel < min_mean_reliability]
+    ]
+    low_rel <- as.character(is_low)
+  }
+
   # ---- build and return classified object ----
   all_cns <- sort(unique(sample_class$sample_cn))
   result <- list(
@@ -291,8 +326,10 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
         segmental = sub$Sample[sub$sample_type == "segmental"]
       )
     }), ifelse(all_cns == 1L, "1x or inbred", paste0(all_cns, "x"))),
+    low_reliability = low_rel,
     .summary  = sample_class   # stored for print.count_types; not intended for direct use
   )
+  attr(result, "min_mean_reliability") <- min_mean_reliability
   if (!is.null(sex_df)) result$sex <- sex_df[sex_df$Sample %in% sample_class$Sample, ]
   class(result) <- "count_types"
   result
@@ -342,6 +379,13 @@ print.count_types <- function(x, ...) {
     n_check <- sum(x$sex$SexChr %in% "?" | x$sex$SexChrConsistent %in% FALSE)
     if (n_check > 0)
       cat(sprintf("  Sex chromosomes to check: %d (see $sex)\n", n_check))
+  }
+  if (length(x$low_reliability) > 0) {
+    cat(sprintf(
+      "  Low CN reliability samples: %d (mean < %s; see $low_reliability)\n",
+      length(x$low_reliability),
+      format(attr(x, "min_mean_reliability"))
+    ))
   }
   cat(strrep("=", 52), "\n\n", sep = "")
   invisible(x)

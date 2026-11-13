@@ -18,7 +18,9 @@ merge_cn_summary_with_estimates(
 \item{level}{Character. Merge level: 'chromosome', 'chromosome-arm', or 'sample'.}
 }
 \value{
-Data.frame with merged columns: sample, chromosome, HMM CN mode, area-based CN, confidence metrics, and window count.
+Data.frame with columns `Sample`, `Chr`, `CN_HMM`, `CN_area`,
+  `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`
+  and `HMM_n_windows`.
 }
 \description{
 Merges summarized HMM CN results with area-based ploidy estimates for each sample and chromosome (or arm).

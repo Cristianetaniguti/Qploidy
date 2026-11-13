@@ -12,7 +12,8 @@ compare_cn_track_summary(
   filter_type = NULL,
   filter_cn = NULL,
   sex_system,
-  sex_chr
+  sex_chr,
+  show_sex_caption = TRUE
 )
 }
 \arguments{
@@ -47,6 +48,11 @@ when available (see \code{sex_min_depth} in
 disagrees (\code{SexChr == "?"} or \code{SexChrConsistent == FALSE} in
 \code{\link{karyotype_notation}}, e.g. \code{"M (?)"}: Y present but
 PAR == X) are labelled in red and explained in the caption.}
+
+\item{show_sex_caption}{Logical. When \code{TRUE} (default), a caption
+explaining the red Sex labels is added if any sample has disagreeing
+sex-chromosome evidence. Set to \code{FALSE} to omit the caption; the
+labels stay red and bold.}
 }
 \value{
 A \code{ggplot} object.

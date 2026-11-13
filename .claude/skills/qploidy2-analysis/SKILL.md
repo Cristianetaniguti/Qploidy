@@ -261,12 +261,15 @@ Use this section to explain the two diagnostic figures to a user (e.g. for a fig
    - Dots are coloured by `w_baf`. Outliers, and with `depth_zero_as_x = TRUE` markers with `R == 0`, are drawn as `x`.
    - In a euploid sample, the window means stay flat at one level along the genome, with only random scatter. Do not call this a "uniform distribution".
    - A whole-chromosome gain or loss shifts all windows of that chromosome up or down together. A segmental event is a step change at the breakpoint.
-6. **HMM CN track.** y = `CN_call` per window (Viterbi), drawn as horizontal segments. Single-marker windows are drawn as points. Colour = `CN_reliability`, 0–1, calculated as `post_max × baf_info × zbaf_agree × w_baf_norm`:
-   - `post_max`: HMM posterior probability of the called state.
-   - `baf_info`: 1 − normalised Shannon entropy of a 10-bin BAF histogram for the window. Sharp heterozygous peaks → 1; dispersed BAF → 0.
-   - `zbaf_agree`: 1 − total variation distance between the per-state likelihoods from z and from BAF (softmax-normalised).
-   - `w_baf_norm`: BAF weight normalised to 0–1.
-   - Windows with no BAF support (`w_baf == 0`, depth-only calls) use the floor `z_no_baf_scale` (default 0.25), so they can reach at most 0.25 × `post_max`. They always look low-reliability. Low values warrant manual inspection or `filter_hmm_CN()`.
+6. **HMM CN track.** y = `CN_call` per window (Viterbi), drawn as horizontal segments. Single-marker windows are drawn as points. Colour = `CN_reliability`, 0–1, to be read as the probability that the call is correct. It is `post_max × [s × agree × fit + (1 − s) × z_no_baf_scale × depth × sample_baf] × depth_fit`, and each term is a column of `by_window`:
+   - `rel_baf_support` (`s`): `min(1, n_het / 30)`, the share of the score resting on BAF.
+   - `rel_baf_agree`: 1 when the heterozygous BAFs fit the peaks of the called CN at least as well as any other CN; falls to 0.3 when another CN clearly fits better.
+   - `rel_baf_fit`: 1 for tight BAF peaks at the positions expected for the called CN; 0 when the BAF is as dispersed as noise.
+   - `rel_depth`: posterior of the called CN from the window's own z, with a prior of 0.9 on the sample's most common CN.
+   - `rel_sample_baf`: the agreement and fit terms computed once for the sample's baseline CN; lowers depth-only calls when the BAF of the rest of the genome does not back the baseline ploidy.
+   - `rel_depth_fit`: 1 when the window z is within 2.5 SD of the called state's mean; decays beyond.
+   - What to expect: calls backed by BAF and depth score close to 1; depth-only calls (no heterozygous markers) score at most `z_no_baf_scale` (default 0.9) and need a clear depth shift when they depart from the baseline CN; calls contradicted by BAF score 0.3 or less; samples or segments with dispersed BAF, or a baseline ploidy not backed by BAF, score low. `post_max` alone is near 1 for most windows, including wrong calls. Low values warrant manual inspection or `filter_hmm_CN()`. See `docs/CN_reliability_tutorial.Rmd`.
+   - Results from Qploidy2 ≤ 1.25.1 use an older definition with much lower values (most below 0.3); re-run `hmm_estimate_CN()` before applying current thresholds.
 
 **`w_baf` (BAF weight).** `sqrt(min(1, n_het / q))`, where `n_het` is the number of heterozygous dosage calls in the window and `q` is a quantile (`het_quantile`) of `n_het` across windows. It tempers the BAF emission in the HMM (`ll = llz + w_baf * llb`), so windows with few heterozygous markers are called mostly from depth (z). When `exp_ploidy` ≈ 1, `w_baf = 1`.
 
@@ -364,12 +367,12 @@ compare_cn_track(hmm_CN = multi_esti, samples_to_plot = samples[1:30], facet_nco
 ```r
 multi_esti_filtered <- filter_hmm_CN(
   multi_esti,
-  min_CN_reliability = 0.25,  # joint BAF × HMM confidence
+  min_CN_reliability = 0.5,   # probability-like score that the call is correct (default)
   min_post_max       = 0.6    # raw HMM posterior threshold
 )
 ```
 
-- `min_CN_reliability = 0`: no filter; `1`: maximum stringency
+- `min_CN_reliability = 0`: no filter. `0.5` (default) removes calls contradicted by BAF and failed samples. Above `0.9` (e.g. `0.95`) also removes depth-only calls, keeping only BAF-supported ones
 - `min_post_max`: useful when keeping z-score-only calls but filtering poor HMM fits
 
 ## 8. Population Summary
@@ -378,6 +381,10 @@ multi_esti_filtered <- filter_hmm_CN(
 # Classify samples as euploid / aneuploid / segmental
 types_df <- count_types(multi_esti_filtered)
 str(types_df)  # named list of sample IDs per category
+
+# Samples whose mean CN_reliability is below 0.5 (adjust with
+# min_mean_reliability). They stay in their category; inspect their calls
+types_df$low_reliability
 
 # Karyotype matrix overview
 p_summ <- compare_cn_track_summary(
@@ -410,7 +417,7 @@ re_std <- re_standardize(
 # Re-run HMM with new standardization
 re_multi <- hmm_estimate_CN_multi(qploidy_standarize_result = re_std, sample_ids = "all",
                                   n_cores = 2, cn_grid = c(2,3,4,5,6))
-re_multi_filtered <- filter_hmm_CN(re_multi, min_CN_reliability = 0.25, min_post_max = 0.6)
+re_multi_filtered <- filter_hmm_CN(re_multi, min_CN_reliability = 0.5, min_post_max = 0.6)
 ```
 
 ## 10. Refine a Single Sample

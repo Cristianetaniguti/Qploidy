@@ -760,7 +760,7 @@ call_BAF_nQuack_dosages <- function(baf_vec,
 #' @param min_het_frac Numeric in [0,1]. Minimum fraction of a window's markers with BAF in \code{het_range} needed to fit the per-window nQuack models; below it (or with fewer than 2 heterozygous markers) the window gets equal, neutral BAF log-likelihoods for all states and z decides. When \code{1} is in \code{cn_grid}, windows at or above this fraction rule out CN=1, and a sample-wide fraction at or below it marks the sample as haploid (see \code{cn_grid}). Default \code{0.01}.
 #' @param het_range Numeric vector of length 2. BAF interval used to define heterozygous loci (default \code{c(0.05, 0.95)}). Used by the \code{min_het_frac} rules, to strip homozygous sites before nQuack fitting, and in dosage calling (markers outside the range are assigned homozygous dosages).
 #' @param dosage_threshold Numeric in [0,1]. Minimum posterior probability required for a dosage call to be counted as a heterozygote when computing the BAF emission weight (\code{w_baf}) per window. Markers whose maximum dosage posterior falls below this threshold are excluded from the heterozygote count. Default \code{0} (no filtering).
-#' @param z_no_baf_scale Numeric in [0,1]. Floor weight applied to \code{w_baf} when computing \code{CN_reliability} for windows with no BAF support (\code{w_baf == 0}). A value of 0 means z-only calls have \code{CN_reliability = 0}; 0.25 (default) allows z-only calls to reach at most 25\% of \code{post_max}. Does not affect the HMM emission or CN calling. Applies only when \code{z_only = FALSE}.
+#' @param z_no_baf_scale Numeric in [0,1]. Maximum \code{CN_reliability} of a call supported by depth only (windows with no heterozygous markers, or \code{z_only = TRUE}). Calls also supported by BAF can reach 1. Default \code{0.9}. Does not affect the HMM emission or CN calling. See the \code{CN reliability} section.
 #' @param hom_z_sigma_inflate Numeric >= 1. Two-tier correction for z-only evidence. (1) During decoding: sigma is multiplied by this factor for windows with \code{w_baf == 0}, widening the z-emission. (2) Post-decoding override: for each chromosome whose modal CN differs from the sample-mode CN (the mode over windows with BAF support), if the chromosome mean z is within \code{hom_z_sigma_inflate * sigma} of the sample-mode z mean, the whole chromosome is reset to the sample-mode CN, regardless of its BAF weight; larger deviations keep the decoded CN. Default \code{1.5}. Set to \code{1} to disable both corrections.
 #' @param nQuack_dists Character scalar naming the single nQuack mixture-model
 #'   family to evaluate: one of \code{"normal"} (default), \code{"beta"}, or
@@ -805,8 +805,12 @@ call_BAF_nQuack_dosages <- function(baf_vec,
 #'   \describe{
 #'     \item{\code{by_window}}{One row per window: \code{Sample}, \code{Chr},
 #'       \code{WindowID}, \code{Start}, \code{End}, \code{n_snps}, \code{n_het},
-#'       \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability},
-#'       \code{post_max}, and \code{post_CN<k>} for each retained CN state.}
+#'       \code{z}, \code{w_baf}, \code{CN_call}, \code{CN_reliability} and
+#'       its components (\code{rel_baf_support}, \code{rel_baf_agree},
+#'       \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf},
+#'       \code{rel_depth_fit}; see the \code{CN reliability} section of
+#'       \code{\link{hmm_estimate_CN}}), \code{post_max}, and
+#'       \code{post_CN<k>} for each retained CN state.}
 #'     \item{\code{by_marker}}{The marker-level input data with the window
 #'       assignment (\code{.__w__}) and the window's \code{w_baf},
 #'       \code{CN_call}, \code{post_max}, and \code{CN_reliability}.}
@@ -850,7 +854,7 @@ hmm_estimate_CN_nQuack <- function(
   min_het_frac = 0.01,
   het_range = c(0.05, 0.95),
   dosage_threshold = 0,
-  z_no_baf_scale = 0.25,
+  z_no_baf_scale = 0.9,
   hom_z_sigma_inflate = 1.5,
   nQuack_dists = "normal",
   nQuack_type = "fixed",
@@ -1527,42 +1531,17 @@ hmm_estimate_CN_nQuack <- function(
     }
   }
 
-  # CN_reliability
-  w_baf_use  <- if (z_only) rep(0, W) else w_baf
-  w_baf_norm <- pmax(z_no_baf_scale, pmin(1, w_baf_use / baf_weight))
-
-  baf_entropy_bins <- 10L
-  baf_breaks <- seq(0, 1, length.out = baf_entropy_bins + 1L)
-  baf_info <- vapply(seq_len(W), function(i) {
-    if (isTRUE(is.na(w_baf_use[i])) || isTRUE(w_baf_use[i] == 0)) return(z_no_baf_scale)
-    bv <- baf_list[[i]]
-    bv <- pmax(0, pmin(1, bv[is.finite(bv)]))
-    if (length(bv) == 0L) return(z_no_baf_scale)
-    counts <- tabulate(findInterval(bv, baf_breaks, rightmost.closed = TRUE),
-                       nbins = baf_entropy_bins)
-    s <- sum(counts)
-    if (s == 0L) return(z_no_baf_scale)
-    p <- counts[counts > 0L] / s
-    H <- -sum(p * log(p))
-    H_max <- log(baf_entropy_bins)
-    max(0, min(1, 1 - H / H_max))
-  }, numeric(1L))
-
-  if (!z_only && !baf_only && K > 1 && exists("llz_mat") && exists("llb_mat")) {
-    softmax_row <- function(x) { x <- x - max(x); e <- exp(x); e / sum(e) }
-    zbaf_agree <- vapply(seq_len(W), function(i) {
-      if (isTRUE(is.na(w_baf_use[i])) || isTRUE(w_baf_use[i] == 0)) return(1)
-      pz <- softmax_row(llz_mat[i, ])
-      pb <- softmax_row(llb_mat[i, ])
-      if (!all(is.finite(pz)) || !all(is.finite(pb))) return(1)
-      1 - 0.5 * sum(abs(pz - pb))
-    }, numeric(1L))
-  } else {
-    zbaf_agree <- rep(1, W)
-  }
-
-  CN_reliability <- post_max * baf_info * zbaf_agree * w_baf_norm
-  CN_reliability[!is.finite(CN_reliability)] <- NA_real_
+  # CN_reliability: probability-like score that the call is correct; see
+  # cn_reliability_score() for the components.
+  rel <- cn_reliability_score(
+    post_max = post_max, cn_call = cn_call, chr = win_df$Chr,
+    n_snps = win_df$n_snps, z = z,
+    mu = if (baf_only) NULL else mu, sig = sig, cn_grid = cn_grid,
+    n_het = if (z_only) NULL else n_het_window,
+    baf_list = if (z_only) NULL else baf_list,
+    z_no_baf_scale = z_no_baf_scale
+  )
+  CN_reliability <- rel$CN_reliability
   vmsg("CN path decoded", verbose = verbose, level = 1, type = ">>")
 
   # ---- Assemble output ----
@@ -1581,6 +1560,12 @@ hmm_estimate_CN_nQuack <- function(
       w_baf          = if (z_only) 0 else w_baf,
       CN_call        = cn_call,
       CN_reliability = CN_reliability,
+      rel_baf_support = rel$rel_baf_support,
+      rel_baf_agree = rel$rel_baf_agree,
+      rel_baf_fit = rel$rel_baf_fit,
+      rel_depth = rel$rel_depth,
+      rel_sample_baf = rel$rel_sample_baf,
+      rel_depth_fit = rel$rel_depth_fit,
       post_max       = post_max,
       stringsAsFactors = FALSE
     ),

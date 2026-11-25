@@ -10,7 +10,8 @@ count_types(
   samplesID = NULL,
   sex_system = NULL,
   sex_chr = NULL,
-  min_mean_reliability = 0.5
+  min_mean_reliability = 0.5,
+  min_called_fraction = 0.5
 )
 }
 \arguments{
@@ -41,6 +42,16 @@ e.g. \code{list(X = "ChrX", Y = "ChrY", PAR = "ChrX_PAR")} (see
 \item{min_mean_reliability}{Numeric in \code{[0, 1]}. Samples whose mean
 \code{CN_reliability} over the windows used is lower than this value are
 listed in \code{$low_reliability}. Default \code{0.5}.}
+
+\item{min_called_fraction}{Numeric in \code{[0, 1]}. Chromosomes where less
+than this fraction of the span (sum of \code{End - Start + 1} over the
+sample's windows on that chromosome) has a CN call, e.g. because most
+windows were masked by \code{\link{filter_hmm_CN}}, are left unclassified:
+they do not make a sample euploid, aneuploid or segmental. The sample is
+classified from its other chromosomes, and is left out when none has
+enough calls. The sample-level CN still uses every called window.
+Default \code{0.5}; \code{0} uses whatever calls remain (previous
+behaviour).}
 }
 \value{
 Invisibly returns a named list.  The top-level names are

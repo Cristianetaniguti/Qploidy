@@ -9,7 +9,9 @@ karyotype_notation(
   sample_name = NULL,
   sex_system = NULL,
   sex_chr = NULL,
-  sex_het_depth = NULL
+  sex_het_depth = NULL,
+  ignore_na = TRUE,
+  min_called_fraction = 0.5
 )
 }
 \arguments{
@@ -70,6 +72,22 @@ Samples without a score fall back to the CN-based inference. Only used
 when \code{sex_system} is \code{"XY"}/\code{"ZW"} and \code{sex_chr}
 defines \code{Y}/\code{W}; otherwise it is ignored (with a warning if
 supplied explicitly).}
+
+\item{ignore_na}{Logical. If \code{TRUE} (default), markers with missing
+\code{CN_call} (e.g. windows masked by \code{\link{filter_hmm_CN}}) are
+skipped when segments are built: runs of the same copy number separated
+only by missing calls form a single segment, and segment coordinates
+come from called markers. If \code{FALSE}, missing calls break segments
+(previous behaviour).}
+
+\item{min_called_fraction}{Numeric in \code{[0, 1]}. Minimum fraction of a
+chromosome's markers with a non-missing \code{CN_call} for
+\code{ChrCN} to be reported; below it \code{ChrCN} is \code{NA}, so a
+chromosome mostly masked by \code{\link{filter_hmm_CN}} does not take the
+CN of the small part that passed the filter. Deviating segments among
+the remaining calls are still reported in \code{Segment}. Default
+\code{0.5}; \code{0} reports the mode of whatever calls remain (previous
+behaviour).}
 }
 \value{
 A \code{data.frame} with one row per sample-chromosome combination
@@ -79,7 +97,8 @@ A \code{data.frame} with one row per sample-chromosome combination
     \item{\code{Ploidy}}{Sample-wide ploidy (modal \code{CN_call}; sex
       chromosomes are excluded when \code{sex_system} is set).}
     \item{\code{ChrCN}}{Chromosome-level copy number (modal
-      \code{CN_call} within the chromosome).}
+      \code{CN_call} within the chromosome). \code{NA} when less than
+      \code{min_called_fraction} of the chromosome's markers have a call.}
     \item{\code{Segment}}{Semicolon-separated ISCN-style notation for
       segments that deviate from the expected copy number, e.g.
       \code{"Chr01:g.1000000_5000000x2"}. \code{NA} when no deviating

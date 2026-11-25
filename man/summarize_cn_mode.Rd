@@ -10,7 +10,8 @@ summarize_cn_mode(
   centromeres = NULL,
   cn_col = "CN_call",
   post_col = NULL,
-  rel_col = "CN_reliability"
+  rel_col = "CN_reliability",
+  min_called_fraction = 0.5
 )
 }
 \arguments{
@@ -28,11 +29,23 @@ mean maximum posterior probability; use `rel_col`.}
 
 \item{rel_col}{Character. Column name for the CN reliability score
 (default: 'CN_reliability').}
+
+\item{min_called_fraction}{Numeric in `[0, 1]`. Minimum fraction of the
+group's span (sum of `End - Start + 1` over its windows) that must have a
+non-missing CN call for `CN_mode` to be reported; below it `CN_mode` is
+`NA`. Windows masked by [filter_hmm_CN()] have missing calls, so this
+keeps a chromosome from taking the CN of the small part that passed the
+filter. Default `0.5`. Set to `0` to take the mode of whatever calls
+remain (the behavior before this argument existed).}
 }
 \value{
 Data.frame with columns `Sample`, `Chr` (and `chrID.1`, `chrID.2`
   for chromosome arms), `CN_mode`, `mean_CN_reliability`,
-  `min_CN_reliability` and `n_windows`. Windows with missing reliability
+  `min_CN_reliability`, `n_windows` and `called_fraction`. `CN_mode` is the
+  most frequent call among windows with a call; it is `NA` when
+  `called_fraction` is below `min_called_fraction`. `n_windows` counts all
+  windows, masked or not. `called_fraction` is the fraction of the group's
+  span covered by windows with a call. Windows with missing reliability
   (e.g. masked by [filter_hmm_CN()]) are ignored in the mean and minimum;
   both are `NA` when `rel_col` is not in the data or every value in the
   group is missing.

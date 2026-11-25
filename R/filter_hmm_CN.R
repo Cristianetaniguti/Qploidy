@@ -1,7 +1,8 @@
 # Suppress R CMD check notes for dplyr/ggplot2 NSE column references
 if (getRversion() >= "2.15.1") utils::globalVariables(c(
   "CN_call", "Sample", "Chr", "n_cn", "dom_cn", "sample_cn", "cell_type",
-  "has_mixed", "has_aneuploid", "sample_type", "expected_cn"
+  "has_mixed", "has_aneuploid", "sample_type", "expected_cn", "called_frac",
+  "Start", "End"
 ))
 
 
@@ -40,6 +41,16 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #' @param max_CN_call Integer. Maximum CN call to retain.  Extreme values
 #'   (e.g., > 8 in most polyploid contexts) are often noise rather than
 #'   genuine amplifications.  Default \code{NULL} (no filter).
+#' @param min_mean_reliability Numeric \[0,1\]. Minimum mean
+#'   \code{CN_reliability} of a sample. All windows of samples whose mean is
+#'   lower are masked, including the windows that pass the other thresholds.
+#'   Use it to drop samples with a wrong baseline ploidy or messy BAF, whose
+#'   remaining calls are not trustworthy either (see also
+#'   \code{$low_reliability} in \code{\link{count_types}}). The mean is taken
+#'   over the sample's windows in the input object, before any masking done by
+#'   this call, and ignores windows with missing reliability (e.g. masked by an
+#'   earlier \code{filter_hmm_CN()} call). Samples without any reliability
+#'   value are not masked by this filter. Default \code{NULL} (no filter).
 #'
 #' @return A modified object of class \code{hmm_CN} with \code{NA} substituted
 #'   in \code{by_window} (and \code{by_marker} when present) for all windows
@@ -52,6 +63,9 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #'                           min_CN_reliability = 0.5,
 #'                           min_w_baf          = 0.05,
 #'                           min_n_snps         = 20L)
+#'
+#' # Also drop every call of samples with mean reliability below 0.6
+#' filtered <- filter_hmm_CN(hmm_CN, min_mean_reliability = 0.6)
 #' }
 #'
 #' @export
@@ -62,10 +76,31 @@ filter_hmm_CN <- function(hmm_CN,
                           min_n_snps         = NULL,
                           min_n_het          = NULL,
                           min_window_size    = NULL,
-                          max_CN_call        = NULL) {
+                          max_CN_call        = NULL,
+                          min_mean_reliability = NULL) {
 
   stopifnot(inherits(hmm_CN, "hmm_CN"))
+  if (!is.null(min_mean_reliability) &&
+        (!is.numeric(min_mean_reliability) ||
+           length(min_mean_reliability) != 1L ||
+           is.na(min_mean_reliability) || min_mean_reliability < 0 ||
+           min_mean_reliability > 1)) {
+    stop("`min_mean_reliability` must be NULL or a single number between 0 and 1.")
+  }
   bw <- hmm_CN$by_window
+
+  # ---- samples with low mean reliability (before this call's masking) ----
+  low_samples <- character(0)
+  if (!is.null(min_mean_reliability)) {
+    if ("CN_reliability" %in% names(bw)) {
+      ok <- !is.na(bw$CN_reliability)
+      mean_rel <- tapply(bw$CN_reliability[ok], as.character(bw$Sample[ok]), mean)
+      low_samples <- names(mean_rel)[mean_rel < min_mean_reliability]
+    } else {
+      warning("`by_window` has no `CN_reliability` column; ",
+              "`min_mean_reliability` is ignored.")
+    }
+  }
 
   # ---- build failure mask (TRUE = window fails >= 1 criterion) ----
   fail <- rep(FALSE, nrow(bw))
@@ -92,6 +127,14 @@ filter_hmm_CN <- function(hmm_CN,
 
   if (!is.null(max_CN_call) && "CN_call" %in% names(bw))
     fail <- fail | (!is.na(bw$CN_call) & bw$CN_call > as.integer(max_CN_call))
+
+  if (length(low_samples) > 0) {
+    message(sprintf(
+      "%d of %d samples with mean CN_reliability < %s: all their windows masked.",
+      length(low_samples), length(unique(bw$Sample)),
+      format(min_mean_reliability)))
+    fail <- fail | as.character(bw$Sample) %in% low_samples
+  }
 
   if (!any(fail)) {
     message("No windows failed the thresholds; hmm_CN returned unchanged.")
@@ -161,6 +204,15 @@ filter_hmm_CN <- function(hmm_CN,
 #' @param min_mean_reliability Numeric in \code{[0, 1]}. Samples whose mean
 #'   \code{CN_reliability} over the windows used is lower than this value are
 #'   listed in \code{$low_reliability}. Default \code{0.5}.
+#' @param min_called_fraction Numeric in \code{[0, 1]}. Chromosomes where less
+#'   than this fraction of the span (sum of \code{End - Start + 1} over the
+#'   sample's windows on that chromosome) has a CN call, e.g. because most
+#'   windows were masked by \code{\link{filter_hmm_CN}}, are left unclassified:
+#'   they do not make a sample euploid, aneuploid or segmental. The sample is
+#'   classified from its other chromosomes, and is left out when none has
+#'   enough calls. The sample-level CN still uses every called window.
+#'   Default \code{0.5}; \code{0} uses whatever calls remain (previous
+#'   behaviour).
 #'
 #' @return Invisibly returns a named list.  The top-level names are
 #'   \code{"euploid"}, \code{"aneuploid"}, and \code{"segmental"}, each
@@ -192,7 +244,8 @@ filter_hmm_CN <- function(hmm_CN,
 count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
                         sex_system = NULL,
                         sex_chr = NULL,
-                        min_mean_reliability = 0.5) {
+                        min_mean_reliability = 0.5,
+                        min_called_fraction = 0.5) {
 
   stopifnot(inherits(hmm_CN, "hmm_CN"))
   if (!is.numeric(min_mean_reliability) || length(min_mean_reliability) != 1L ||
@@ -200,6 +253,7 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
         min_mean_reliability > 1) {
     stop("`min_mean_reliability` must be a single number between 0 and 1.")
   }
+  .check_min_called_fraction(min_called_fraction)
   sex <- .resolve_sex_args(hmm_CN, sex_system, sex_chr)
   sex_system <- sex$sex_system
   sex_chr    <- sex$sex_chr
@@ -223,10 +277,16 @@ count_types <- function(hmm_CN, chromosomes = NULL, samplesID = NULL,
     summarise(sample_cn = .mode(CN_call), .groups = "drop") %>%
     filter(!is.na(sample_cn))
 
+  # Chromosomes mostly without calls (e.g. masked by filter_hmm_CN()) are left
+  # unclassified, so they don't take the CN of the small part that remains
+  has_pos <- all(c("Start", "End") %in% names(bw))
   cell_df <- bw %>%
     group_by(Sample, Chr) %>%
-    summarise(n_cn = n_distinct(CN_call, na.rm = TRUE), dom_cn = .mode(CN_call), .groups = "drop") %>%
-    filter(!is.na(dom_cn))
+    summarise(n_cn = n_distinct(CN_call, na.rm = TRUE), dom_cn = .mode(CN_call),
+              called_frac = if (has_pos) .called_fraction(CN_call, Start, End)
+                            else .called_fraction(CN_call),
+              .groups = "drop") %>%
+    filter(!is.na(dom_cn), called_frac >= min_called_fraction)
 
   sex_df <- NULL
   if (sex_system == "none") {

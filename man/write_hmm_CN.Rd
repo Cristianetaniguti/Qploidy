@@ -40,5 +40,5 @@ either by giving a maximum number of samples per batch
 batch suffix added to the prefix: \code{<prefix>_<batch>_by_window.csv.gz},
 \code{<prefix>_<batch>_by_marker.csv.gz} and \code{<prefix>_<batch>_params.rds}.
 Each set can be read back independently with \code{\link{read_hmm_CN}}, and
-the resulting objects can be combined with \code{\link{merge_qploidy_data}}.
+the resulting objects can be combined with \code{\link{merge_qploidy_datas}}.
 }

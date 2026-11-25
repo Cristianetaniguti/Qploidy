@@ -19,8 +19,9 @@ merge_cn_summary_with_estimates(
 }
 \value{
 Data.frame with columns `Sample`, `Chr`, `CN_HMM`, `CN_area`,
-  `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`
-  and `HMM_n_windows`.
+  `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`,
+  `HMM_n_windows` and `HMM_called_fraction` (the `called_fraction` of
+  [summarize_cn_mode()]; `NA` for summaries made before it existed).
 }
 \description{
 Merges summarized HMM CN results with area-based ploidy estimates for each sample and chromosome (or arm).

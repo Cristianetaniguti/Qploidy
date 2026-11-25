@@ -420,7 +420,6 @@ or test multiple samples and compare results.
 sample_ratios <- data$ratio[data$SampleName == "J432"]
 selected_model_raw <- select_best_baf_model(baf_vec = sample_ratios,
                                             cn_grid= c(2,3,4,5,6),
-                                            bw = c(0.01, 0.02, 0.04), # Default values
                                             plot = TRUE)
 
 selected_model_raw$plot
@@ -472,11 +471,14 @@ Therefore, changing the reference genome may change the results.
 plot_karyotype(res, sample_name = "J432", nrow = 2)
 ```
 
-You can add color by the CN call final likelihood:
+You can add color by the CN reliability:
 
 ```{r}
-plot_karyotype(res, sample_name = "J432", nrow = 2, color_by = "post_max_CN")
+plot_karyotype(res, sample_name = "J432", nrow = 2, color_by = "CN_reliability")
 ```
+
+This metric reflects how trustworthy is the call for each window. See further details about it at 
+[CN reliability tutorial](https://breeding-insight.github.io/Qploidy2/CN_reliability_tutorial.html).
 
 The color show how confident the model was on calling the CN for each of the markers based
 on the combination of R/z-score and ratio/BAF.
@@ -511,7 +513,7 @@ probability that the call is correct. It starts from the HMM posterior (`post_ma
 it by checks of the evidence behind the call (see the
 [CN reliability tutorial](CN_reliability_tutorial.html)):
 
-- **About 0.99**: BAF peaks and depth both support the called CN.
+- **About 1**: BAF peaks and depth both support the called CN.
 - **Up to 0.9**: the window has no heterozygous markers, so the call rests on depth alone
   (`z_no_baf_scale`). A depth-only gain or loss needs a clear depth shift to score high.
 - **0.3 or less**: the BAF fits another CN better than the one called.
@@ -579,8 +581,7 @@ The two most commonly used thresholds are:
 
 ```{r}
 multi_esti_filtered <- filter_hmm_CN(multi_esti, 
-                                     min_CN_reliability = 0.5, 
-                                     min_post_max = 0.25)
+                                     min_CN_reliability = 0.5)
 ```
 
 # Summarized plots and tables

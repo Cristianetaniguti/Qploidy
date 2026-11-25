@@ -53,11 +53,13 @@ std <- standardize(data = data, genos = genos, geno.pos = geno.pos,
 res <- hmm_estimate_CN_multi(qploidy_standarize_result = std,
                              cn_grid = 2:6, n_cores = 2)
 
-count_types(res)
-compare_cn_track_summary(res)
-plot_karyotype(res, sample_name = "Sample1")
-plot_cn_track(hmm_CN = res, qploidy_standarize_result = std, sample_id = "Sample1")
-write_hmm_CN(res, prefix = "my_results")
+filt  <- filter_hmm_CN(multi, min_CN_reliability = 0.5)
+
+count_types(filt)
+compare_cn_track_summary(filt)
+plot_karyotype(filt, sample_name = "Sample1")
+plot_cn_track(hmm_CN = filt, qploidy_standarize_result = std, sample_id = "Sample1")
+write_hmm_CN(filt, prefix = "my_results")
 ```
 
 For choosing parameters, filtering samples, and re-standardizing, follow the [alfalfa tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html), which walks through a complete analysis.
@@ -66,6 +68,7 @@ For choosing parameters, filtering samples, and re-standardizing, follow the [al
 
 * [Prepare input files](https://Breeding-Insight.github.io/Qploidy2/Prepare_inputs_Qploidy.html): building `data`, `genos`, and `geno.pos` from VCF, Axiom, or Illumina files.
 * [Aneuploidy detection with DArTag markers in an alfalfa F1 population](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html): large-scale copy number estimation in an alfalfa mapping population using DArTag sequencing data.
+* [Understanding CN reliability](https://Breeding-Insight.github.io/Qploidy2/CN_reliability_tutorial.html): What the score means and what to expect in common scenarios.
 * [Qploidy2 and nQuack integration](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html): the same population analyzed with nQuack's EM-based BAF model selection.
 
 ## Interactive visualization and curation of results

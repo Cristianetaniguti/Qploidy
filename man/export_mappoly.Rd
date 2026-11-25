@@ -4,15 +4,20 @@
 \alias{export_mappoly}
 \title{Export chromosome-level copy number calls in MAPpoly-compatible format}
 \usage{
-export_mappoly(hmm_CN_obj)
+export_mappoly(hmm_CN_obj, min_called_fraction = 0.5)
 }
 \arguments{
 \item{hmm_CN_obj}{An object of class `hmm_CN` as returned by `hmm_estimate_CN_multi`,
 or a data.frame with columns `Sample`, `Chr`, `Start`, `End`, `CN_call`, and `post_max`.}
+
+\item{min_called_fraction}{Numeric in `[0, 1]`. Passed to
+[summarize_cn_mode()]: chromosomes with less than this fraction of their
+span called (e.g. after [filter_hmm_CN()]) get `NA`. Default `0.5`.}
 }
 \value{
 A data.frame with samples as rows and chromosomes as columns, where each cell
-  contains the modal copy number call for that sample-chromosome combination.
+  contains the modal copy number call for that sample-chromosome combination,
+  or `NA` when too little of the chromosome has a call.
 }
 \description{
 Summarizes the modal copy number per sample and chromosome from an HMM CN object and

@@ -32,6 +32,41 @@ mode <- function(x) {
   ux[which.max(tabulate(match(x_ok, ux)))]
 }
 
+#' Fraction of a region that has a CN call
+#'
+#' Fraction of the span of a group of windows (or markers) covered by those
+#' with a non-missing CN call. Used to avoid giving a chromosome the CN of
+#' the small part of it left after [filter_hmm_CN()].
+#'
+#' @param cn Vector of CN calls (`NA` = masked or not called).
+#' @param start,end Optional window coordinates. When given, each window is
+#'   weighted by `end - start + 1`; otherwise (or when no window has a usable
+#'   span) every element weighs the same, as for markers.
+#'
+#' @return A single number in `[0, 1]`; `0` for an empty vector.
+#' @keywords internal
+#' @noRd
+.called_fraction <- function(cn, start = NULL, end = NULL) {
+  called <- !is.na(cn)
+  if (length(called) == 0L) return(0)
+  if (!is.null(start) && !is.null(end)) {
+    span <- pmax(as.numeric(end) - as.numeric(start) + 1, 0)
+    span[is.na(span)] <- 0
+    if (sum(span) > 0) return(sum(span[called]) / sum(span))
+  }
+  mean(called)
+}
+
+#' Check a `min_called_fraction` argument
+#' @keywords internal
+#' @noRd
+.check_min_called_fraction <- function(x) {
+  if (!is.numeric(x) || length(x) != 1L || is.na(x) || x < 0 || x > 1) {
+    stop("`min_called_fraction` must be a single number between 0 and 1.")
+  }
+  invisible(x)
+}
+
 #' Adjust allele dosage using sequencing error and allele bias - function adapted from updog
 #'
 #' Adjusts allele dosage `p` by the sequencing error rate `eps`

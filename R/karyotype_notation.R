@@ -65,6 +65,20 @@ utils::globalVariables(c(
 ##'   when \code{sex_system} is \code{"XY"}/\code{"ZW"} and \code{sex_chr}
 ##'   defines \code{Y}/\code{W}; otherwise it is ignored (with a warning if
 ##'   supplied explicitly).
+##' @param ignore_na Logical. If \code{TRUE} (default), markers with missing
+##'   \code{CN_call} (e.g. windows masked by \code{\link{filter_hmm_CN}}) are
+##'   skipped when segments are built: runs of the same copy number separated
+##'   only by missing calls form a single segment, and segment coordinates
+##'   come from called markers. If \code{FALSE}, missing calls break segments
+##'   (previous behaviour).
+##' @param min_called_fraction Numeric in \code{[0, 1]}. Minimum fraction of a
+##'   chromosome's markers with a non-missing \code{CN_call} for
+##'   \code{ChrCN} to be reported; below it \code{ChrCN} is \code{NA}, so a
+##'   chromosome mostly masked by \code{\link{filter_hmm_CN}} does not take the
+##'   CN of the small part that passed the filter. Deviating segments among
+##'   the remaining calls are still reported in \code{Segment}. Default
+##'   \code{0.5}; \code{0} reports the mode of whatever calls remain (previous
+##'   behaviour).
 ##'
 ##' @return A \code{data.frame} with one row per sample-chromosome combination
 ##'   and the following columns:
@@ -73,7 +87,8 @@ utils::globalVariables(c(
 ##'     \item{\code{Ploidy}}{Sample-wide ploidy (modal \code{CN_call}; sex
 ##'       chromosomes are excluded when \code{sex_system} is set).}
 ##'     \item{\code{ChrCN}}{Chromosome-level copy number (modal
-##'       \code{CN_call} within the chromosome).}
+##'       \code{CN_call} within the chromosome). \code{NA} when less than
+##'       \code{min_called_fraction} of the chromosome's markers have a call.}
 ##'     \item{\code{Segment}}{Semicolon-separated ISCN-style notation for
 ##'       segments that deviate from the expected copy number, e.g.
 ##'       \code{"Chr01:g.1000000_5000000x2"}. \code{NA} when no deviating
@@ -146,7 +161,13 @@ utils::globalVariables(c(
 karyotype_notation <- function(df, sample_name = NULL,
                                sex_system = NULL,
                                sex_chr = NULL,
-                               sex_het_depth = NULL) {
+                               sex_het_depth = NULL,
+                               ignore_na = TRUE,
+                               min_called_fraction = 0.5) {
+
+    if (!is.logical(ignore_na) || length(ignore_na) != 1L || is.na(ignore_na))
+      stop("`ignore_na` must be TRUE or FALSE.")
+    .check_min_called_fraction(min_called_fraction)
 
     sex <- .resolve_sex_args(df, sex_system, sex_chr)
     sex_system <- sex$sex_system
@@ -217,9 +238,13 @@ karyotype_notation <- function(df, sample_name = NULL,
   sex_tbl <- .infer_sex(sex_tbl, sex_system, hom, het)
 
   # --- Chromosome-level ploidy (mode of CN_call per chromosome) ---
+  # NA when too few markers are called (e.g. mostly masked by filter_hmm_CN())
   chr_ploidy <- df %>%
     group_by(SampleName, Chr, ChrType) %>%
-    summarise(Chr_CN = mode(na.omit(CN_call)), .groups = "drop") %>%
+    summarise(Chr_CN = {
+      cn <- mode(na.omit(CN_call))
+      if (.called_fraction(CN_call) < min_called_fraction) cn[NA_integer_] else cn
+    }, .groups = "drop") %>%
     left_join(sample_ploidy, by = "SampleName") %>%
     left_join(sex_tbl[, c("SampleName", "exp_hom", "exp_het")], by = "SampleName") %>%
     mutate(ExpectedCN = case_when(
@@ -230,7 +255,10 @@ karyotype_notation <- function(df, sample_name = NULL,
     select(-"Ploidy", -"exp_hom", -"exp_het")
 
   # --- Segment-level: identify runs of same CN_call per chr/sample ---
-  segments <- df %>%
+  # With ignore_na, missing calls (e.g. masked by filter_hmm_CN()) neither
+  # break runs nor extend segment coordinates
+  seg_df <- if (ignore_na) df[!is.na(df$CN_call), , drop = FALSE] else df
+  segments <- seg_df %>%
     arrange(SampleName, Chr, Position) %>%
     group_by(SampleName, Chr) %>%
     mutate(
@@ -248,8 +276,7 @@ karyotype_notation <- function(df, sample_name = NULL,
 
   # --- Join chromosome-level CN into segments for ISCN notation ---
   segments <- segments %>%
-    left_join(chr_ploidy, by = c("SampleName", "Chr")) %>%
-    left_join(sample_ploidy, by = "SampleName")
+    left_join(chr_ploidy, by = c("SampleName", "Chr"))
 
   # --- Build ISCN-style notation ---
   # Only flag segments that deviate from the expected copy number; for sex
@@ -263,15 +290,23 @@ karyotype_notation <- function(df, sample_name = NULL,
     )
 
   # --- Collapse segments per Sample + Chr into one string ---
-  result <- segments %>%
-    group_by(SampleName, Ploidy, Chr, Chr_CN, ChrType, ExpectedCN) %>%
+  seg_str <- segments %>%
+    group_by(SampleName, Chr) %>%
     summarise(
       Segment = {
         segs <- na.omit(ISCN_segment)
         if (length(segs) == 0) NA_character_ else paste(segs, collapse = "; ")
       },
       .groups = "drop"
-    ) %>%
+    )
+
+  # One row per sample-chromosome, including chromosomes without any call
+  # (dropped from the segments when ignore_na = TRUE)
+  result <- chr_ploidy %>%
+    left_join(sample_ploidy, by = "SampleName") %>%
+    left_join(seg_str, by = c("SampleName", "Chr")) %>%
+    select("SampleName", "Ploidy", "Chr", "Chr_CN", "ChrType", "ExpectedCN",
+           "Segment") %>%
     rename(ChrID = Chr, ChrCN = Chr_CN)
 
   if (sex_system == "none") {

@@ -16,7 +16,8 @@ filter_hmm_CN(
   min_n_snps = NULL,
   min_n_het = NULL,
   min_window_size = NULL,
-  max_CN_call = NULL
+  max_CN_call = NULL,
+  min_mean_reliability = NULL
 )
 }
 \arguments{
@@ -55,6 +56,17 @@ Default \code{NULL} (no filter).}
 \item{max_CN_call}{Integer. Maximum CN call to retain.  Extreme values
 (e.g., > 8 in most polyploid contexts) are often noise rather than
 genuine amplifications.  Default \code{NULL} (no filter).}
+
+\item{min_mean_reliability}{Numeric \[0,1\]. Minimum mean
+\code{CN_reliability} of a sample. All windows of samples whose mean is
+lower are masked, including the windows that pass the other thresholds.
+Use it to drop samples with a wrong baseline ploidy or messy BAF, whose
+remaining calls are not trustworthy either (see also
+\code{$low_reliability} in \code{\link{count_types}}). The mean is taken
+over the sample's windows in the input object, before any masking done by
+this call, and ignores windows with missing reliability (e.g. masked by an
+earlier \code{filter_hmm_CN()} call). Samples without any reliability
+value are not masked by this filter. Default \code{NULL} (no filter).}
 }
 \value{
 A modified object of class \code{hmm_CN} with \code{NA} substituted
@@ -75,6 +87,9 @@ filtered <- filter_hmm_CN(hmm_CN,
                           min_CN_reliability = 0.5,
                           min_w_baf          = 0.05,
                           min_n_snps         = 20L)
+
+# Also drop every call of samples with mean reliability below 0.6
+filtered <- filter_hmm_CN(hmm_CN, min_mean_reliability = 0.6)
 }
 
 }

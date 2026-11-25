@@ -1,6 +1,6 @@
 Package: Qploidy2
 Title: Estimation of Large-Scale Copy Number Variation Using Genotyping Data
-Version: 1.26.0
+Version: 1.26.1
 Authors@R: c(person(given='Cristiane', 
                     family='Taniguti', 
                     email = 'ctaniguti@ufl.edu', 
@@ -67,5 +67,6 @@ Suggests:
     plotly,
     AGHmatrix,
     updog
+VignetteBuilder: knitr
 Config/testthat/edition: 3
 Language: en-US

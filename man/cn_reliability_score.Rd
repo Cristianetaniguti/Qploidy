@@ -22,6 +22,7 @@ cn_reliability_score(
   het_ref = 30,
   het_band = c(0.1, 0.9),
   disp_ok = 0.65,
+  peak_z_ok = 3,
   mode_prior = 0.9,
   z_ok = 2.5
 )
@@ -69,6 +70,9 @@ dispersion measure.}
 
 \item{disp_ok}{Numeric. Dispersion up to which \code{rel_baf_fit} is 1.}
 
+\item{peak_z_ok}{Numeric. Value of \code{\link{baf_peak_position_z}} at
+which \code{rel_sample_baf} is 0.5.}
+
 \item{mode_prior}{Numeric. Prior probability of the sample's most common CN.}
 
 \item{z_ok}{Numeric. Tolerated distance (in \code{sig}) between the window z
@@ -86,13 +90,13 @@ evidence into a score meant to be read as the probability that the window's
 copy-number call is correct.
 }
 \details{
-\deqn{CN\_reliability = post\_max \times [s \cdot agree \cdot fit
-  + (1 - s) \cdot z\_no\_baf\_scale \cdot depth \cdot sample\_baf]
-  \times depth\_fit}
+\deqn{CN\_reliability = post\_max \times [s \cdot fit
+  + (1 - s \cdot fit) \cdot z\_no\_baf\_scale \cdot depth]
+  \times [1 - s (1 - agree)] \times sample\_baf \times depth\_fit}
 
 \describe{
-  \item{\code{rel_baf_support} (\eqn{s})}{Share of the score that rests on
-    BAF: \code{min(1, n_het / het_ref)}. With no heterozygotes the score
+  \item{\code{rel_baf_support} (\eqn{s})}{Share of the score that can rest
+    on BAF: \code{min(1, n_het / het_ref)}. With no heterozygotes the score
     rests on depth alone and cannot exceed \code{z_no_baf_scale}.}
   \item{\code{rel_baf_agree}}{1 when the heterozygous BAFs fit the peaks of
     the called CN at least as well as those of any other CN in
@@ -103,19 +107,27 @@ copy-number call is correct.
     \code{\link{baf_peak_dispersion}}). BAFs are pooled over each run of
     consecutive windows with the same call within a chromosome, so a single
     noisy window has little effect.}
-  \item{\code{rel_baf_fit}}{How tightly the heterozygous BAFs (inside
-    \code{het_band}) sit on the peaks expected for the called CN (see
+  \item{\code{rel_baf_fit}}{How well the window's heterozygous BAFs (inside
+    \code{het_band}) resolve the peaks expected for the called CN (see
     \code{\link{baf_peak_dispersion}}): 1 up to \code{disp_ok}, falling
-    linearly to 0 when the BAFs are no better than noise.}
+    linearly to 0 when the BAFs are no better than noise. Peaks get closer
+    as CN grows, so the same BAF noise resolves them less well at high CN.
+    Poorly resolved peaks are therefore not counted against the call:
+    \eqn{s \cdot fit} is the share of the score resting on BAF, and the rest
+    rests on depth.}
   \item{\code{rel_depth}}{Posterior probability of the called CN from the
     window's own z-score, with prior \code{mode_prior} on the sample's most
     common CN. A depth-only call that departs from the sample's baseline
     needs a clear depth shift to score high.}
-  \item{\code{rel_sample_baf}}{Sample-level check of the baseline: the
-    agreement and fit terms computed once on the heterozygous BAFs of all
-    well-supported windows called with the sample's most common CN. It
-    lowers depth-only calls when the BAF of the rest of the genome does not
-    back the baseline ploidy.}
+  \item{\code{rel_sample_baf}}{Sample-level check of the baseline:
+    \code{pnorm(zp - peak_z_ok)}, where \code{zp} is
+    \code{\link{baf_peak_position_z}} on the BAFs of all well-supported
+    windows called with the sample's most common CN. It is close to 1 when
+    the BAF peaks sit at the positions expected for the baseline CN, even
+    when wide (high ploidy), and close to 0 when the sample's BAF shows no
+    peaks or peaks at other positions (messy data, or a wrong baseline
+    ploidy). It multiplies every window of the sample. It is 1 when the
+    baseline CN is 1 or there are too few BAFs to test.}
   \item{\code{rel_depth_fit}}{1 when the window's z is within
     \code{z_ok} standard deviations of the mean of the called state,
     decaying beyond that.}

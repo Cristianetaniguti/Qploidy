@@ -83,6 +83,29 @@ test_that("karyotype_notation Segment is NA for unaffected chromosomes", {
   expect_true(all(is.na(unaffected$Segment)))
 })
 
+test_that("karyotype_notation ignores missing CN calls by default", {
+  df <- make_marker_df_with_segment()
+  s1_chr1 <- which(df$SampleName == "S1" & df$Chr == "Chr01")
+  # Markers 3-4 (inside the CN 2 run) and 9-10 (end of Chr01) are masked
+  df$CN_call[s1_chr1[c(3, 4, 9, 10)]] <- NA
+  # A chromosome with no call at all keeps its row
+  df$CN_call[df$SampleName == "S2" & df$Chr == "Chr03"] <- NA
+
+  out <- karyotype_notation(df)
+  expect_equal(nrow(out), 6L)
+  seg <- out$Segment[out$SampleName == "S1" & out$ChrID == "Chr01"]
+  expect_equal(seg, "Chr01:g.1e+06_5e+06×2")
+  expect_true(all(is.na(out$Segment[out$SampleName == "S2"])))
+  expect_true(is.na(out$ChrCN[out$SampleName == "S2" & out$ChrID == "Chr03"]))
+
+  # Previous behaviour: missing calls break the run into several segments
+  out_na <- karyotype_notation(df, ignore_na = FALSE)
+  seg_na <- out_na$Segment[out_na$SampleName == "S1" & out_na$ChrID == "Chr01"]
+  expect_false(identical(seg_na, seg))
+
+  expect_error(karyotype_notation(df, ignore_na = NA), "ignore_na")
+})
+
 test_that("karyotype_notation handles multiple samples independently", {
   df  <- make_marker_df_with_segment()
   out <- karyotype_notation(df)

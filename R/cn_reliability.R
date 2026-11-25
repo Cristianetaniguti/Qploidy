@@ -20,6 +20,36 @@ baf_peak_dispersion <- function(baf, cn) {
   sqrt(mean(res^2)) / ((1 / cn) / sqrt(12))
 }
 
+#' Evidence that BAF peaks sit at the positions expected for a copy number
+#'
+#' Tests whether heterozygous BAF values are periodic with peaks at
+#' \code{1/cn, ..., (cn - 1)/cn}, whatever their width. BAFs between
+#' \code{1/(2 cn)} and \code{1 - 1/(2 cn)} (whole periods between the midpoints
+#' next to the homozygous peaks) give \eqn{C = mean(\cos(2 \pi \cdot cn \cdot
+#' baf))}: positive when the peaks are at the expected positions (lower, but
+#' still positive, when they are wide), about 0 when there are no peaks, and
+#' negative when the peaks sit between the expected positions. The returned
+#' value is \eqn{C \sqrt{2n}}, approximately standard normal when there are no
+#' peaks, so it grows with the number of BAFs \eqn{n}.
+#'
+#' Unlike \code{\link{baf_peak_dispersion}}, which is scaled by the distance
+#' between peaks, this separates high copy numbers with wide peaks (peaks still
+#' at the expected positions) from noisy data (no peaks, or peaks elsewhere).
+#'
+#' @param baf Numeric vector of BAF values.
+#' @param cn Integer copy number.
+#'
+#' @return Numeric scalar, or \code{NA} when \code{cn < 2} (no heterozygous
+#'   peaks expected) or fewer than 10 BAFs fall in the range used.
+#'
+#' @keywords internal
+baf_peak_position_z <- function(baf, cn) {
+  if (length(cn) != 1L || !is.finite(cn) || cn < 2) return(NA_real_)
+  baf <- baf[is.finite(baf) & baf > 1 / (2 * cn) & baf < 1 - 1 / (2 * cn)]
+  if (length(baf) < 10L) return(NA_real_)
+  mean(cos(2 * pi * cn * baf)) * sqrt(2 * length(baf))
+}
+
 #' Copy-number call reliability per window
 #'
 #' Combines the HMM posterior with independent checks of the BAF and depth
@@ -27,13 +57,13 @@ baf_peak_dispersion <- function(baf, cn) {
 #' copy-number call is correct.
 #'
 #' @details
-#' \deqn{CN\_reliability = post\_max \times [s \cdot agree \cdot fit
-#'   + (1 - s) \cdot z\_no\_baf\_scale \cdot depth \cdot sample\_baf]
-#'   \times depth\_fit}
+#' \deqn{CN\_reliability = post\_max \times [s \cdot fit
+#'   + (1 - s \cdot fit) \cdot z\_no\_baf\_scale \cdot depth]
+#'   \times [1 - s (1 - agree)] \times sample\_baf \times depth\_fit}
 #'
 #' \describe{
-#'   \item{\code{rel_baf_support} (\eqn{s})}{Share of the score that rests on
-#'     BAF: \code{min(1, n_het / het_ref)}. With no heterozygotes the score
+#'   \item{\code{rel_baf_support} (\eqn{s})}{Share of the score that can rest
+#'     on BAF: \code{min(1, n_het / het_ref)}. With no heterozygotes the score
 #'     rests on depth alone and cannot exceed \code{z_no_baf_scale}.}
 #'   \item{\code{rel_baf_agree}}{1 when the heterozygous BAFs fit the peaks of
 #'     the called CN at least as well as those of any other CN in
@@ -44,19 +74,27 @@ baf_peak_dispersion <- function(baf, cn) {
 #'     \code{\link{baf_peak_dispersion}}). BAFs are pooled over each run of
 #'     consecutive windows with the same call within a chromosome, so a single
 #'     noisy window has little effect.}
-#'   \item{\code{rel_baf_fit}}{How tightly the heterozygous BAFs (inside
-#'     \code{het_band}) sit on the peaks expected for the called CN (see
+#'   \item{\code{rel_baf_fit}}{How well the window's heterozygous BAFs (inside
+#'     \code{het_band}) resolve the peaks expected for the called CN (see
 #'     \code{\link{baf_peak_dispersion}}): 1 up to \code{disp_ok}, falling
-#'     linearly to 0 when the BAFs are no better than noise.}
+#'     linearly to 0 when the BAFs are no better than noise. Peaks get closer
+#'     as CN grows, so the same BAF noise resolves them less well at high CN.
+#'     Poorly resolved peaks are therefore not counted against the call:
+#'     \eqn{s \cdot fit} is the share of the score resting on BAF, and the rest
+#'     rests on depth.}
 #'   \item{\code{rel_depth}}{Posterior probability of the called CN from the
 #'     window's own z-score, with prior \code{mode_prior} on the sample's most
 #'     common CN. A depth-only call that departs from the sample's baseline
 #'     needs a clear depth shift to score high.}
-#'   \item{\code{rel_sample_baf}}{Sample-level check of the baseline: the
-#'     agreement and fit terms computed once on the heterozygous BAFs of all
-#'     well-supported windows called with the sample's most common CN. It
-#'     lowers depth-only calls when the BAF of the rest of the genome does not
-#'     back the baseline ploidy.}
+#'   \item{\code{rel_sample_baf}}{Sample-level check of the baseline:
+#'     \code{pnorm(zp - peak_z_ok)}, where \code{zp} is
+#'     \code{\link{baf_peak_position_z}} on the BAFs of all well-supported
+#'     windows called with the sample's most common CN. It is close to 1 when
+#'     the BAF peaks sit at the positions expected for the baseline CN, even
+#'     when wide (high ploidy), and close to 0 when the sample's BAF shows no
+#'     peaks or peaks at other positions (messy data, or a wrong baseline
+#'     ploidy). It multiplies every window of the sample. It is 1 when the
+#'     baseline CN is 1 or there are too few BAFs to test.}
 #'   \item{\code{rel_depth_fit}}{1 when the window's z is within
 #'     \code{z_ok} standard deviations of the mean of the called state,
 #'     decaying beyond that.}
@@ -87,6 +125,8 @@ baf_peak_dispersion <- function(baf, cn) {
 #' @param het_band Numeric vector of length 2. BAF interval used for the
 #'   dispersion measure.
 #' @param disp_ok Numeric. Dispersion up to which \code{rel_baf_fit} is 1.
+#' @param peak_z_ok Numeric. Value of \code{\link{baf_peak_position_z}} at
+#'   which \code{rel_sample_baf} is 0.5.
 #' @param mode_prior Numeric. Prior probability of the sample's most common CN.
 #' @param z_ok Numeric. Tolerated distance (in \code{sig}) between the window z
 #'   and the mean of the called state.
@@ -96,7 +136,7 @@ baf_peak_dispersion <- function(baf, cn) {
 #'   \code{rel_baf_fit}, \code{rel_depth}, \code{rel_sample_baf}, and
 #'   \code{rel_depth_fit}.
 #'
-#' @importFrom stats dnorm
+#' @importFrom stats dnorm pnorm
 #' @keywords internal
 cn_reliability_score <- function(post_max, cn_call, chr, n_snps, z,
                                  mu = NULL, sig = NA_real_, cn_grid,
@@ -105,7 +145,8 @@ cn_reliability_score <- function(post_max, cn_call, chr, n_snps, z,
                                  conflict_prior = 0.3, conflict_scale = 5,
                                  conflict_margin = 0.1,
                                  het_ref = 30, het_band = c(0.1, 0.9),
-                                 disp_ok = 0.65, mode_prior = 0.9, z_ok = 2.5) {
+                                 disp_ok = 0.65, peak_z_ok = 3,
+                                 mode_prior = 0.9, z_ok = 2.5) {
   W <- length(post_max)
   called <- !is.na(cn_call)
   col_call <- match(cn_call, cn_grid)
@@ -155,11 +196,11 @@ cn_reliability_score <- function(post_max, cn_call, chr, n_snps, z,
       fit_fun(het_baf[[i]], cn_call[i])
     }, numeric(1L))
 
-    # --- sample-level BAF check of the baseline (most common) CN ---
+    # --- sample-level BAF check: peaks at the positions of the baseline CN ---
     if (!is.na(mode_cn)) {
       idx <- which(called & cn_call == mode_cn & support >= 0.5)
-      b <- unlist(het_baf[idx], use.names = FALSE)
-      sample_baf <- agree_fun(b, mode_cn) * fit_fun(b, mode_cn)
+      zp <- baf_peak_position_z(unlist(baf_list[idx], use.names = FALSE), mode_cn)
+      if (is.finite(zp)) sample_baf <- pnorm(zp - peak_z_ok)
     }
   }
 
@@ -188,8 +229,13 @@ cn_reliability_score <- function(post_max, cn_call, chr, n_snps, z,
                         exp(-0.5 * (z_dev - z_ok)^2))
   }
 
-  rel <- post_max * (support * agree * fit +
-    (1 - support) * z_no_baf_scale * depth * sample_baf) * depth_fit
+  # BAF that cannot resolve the peaks of the called CN (wide peaks at high CN)
+  # shifts the score to depth instead of counting against the call; BAF that
+  # fits another CN better still counts against it, whatever the fit
+  s_baf <- support * fit
+  conflict <- 1 - support * (1 - agree)
+  rel <- post_max * (s_baf + (1 - s_baf) * z_no_baf_scale * depth) *
+    conflict * sample_baf * depth_fit
   rel[!called | !is.finite(rel)] <- NA_real_
 
   out <- data.frame(

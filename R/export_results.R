@@ -17,10 +17,21 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("CN_mode",
 #'   mean maximum posterior probability; use `rel_col`.
 #' @param rel_col Character. Column name for the CN reliability score
 #'   (default: 'CN_reliability').
+#' @param min_called_fraction Numeric in `[0, 1]`. Minimum fraction of the
+#'   group's span (sum of `End - Start + 1` over its windows) that must have a
+#'   non-missing CN call for `CN_mode` to be reported; below it `CN_mode` is
+#'   `NA`. Windows masked by [filter_hmm_CN()] have missing calls, so this
+#'   keeps a chromosome from taking the CN of the small part that passed the
+#'   filter. Default `0.5`. Set to `0` to take the mode of whatever calls
+#'   remain (the behavior before this argument existed).
 #'
 #' @return Data.frame with columns `Sample`, `Chr` (and `chrID.1`, `chrID.2`
 #'   for chromosome arms), `CN_mode`, `mean_CN_reliability`,
-#'   `min_CN_reliability` and `n_windows`. Windows with missing reliability
+#'   `min_CN_reliability`, `n_windows` and `called_fraction`. `CN_mode` is the
+#'   most frequent call among windows with a call; it is `NA` when
+#'   `called_fraction` is below `min_called_fraction`. `n_windows` counts all
+#'   windows, masked or not. `called_fraction` is the fraction of the group's
+#'   span covered by windows with a call. Windows with missing reliability
 #'   (e.g. masked by [filter_hmm_CN()]) are ignored in the mean and minimum;
 #'   both are `NA` when `rel_col` is not in the data or every value in the
 #'   group is missing.
@@ -41,8 +52,10 @@ summarize_cn_mode <- function(df,
                               centromeres = NULL,
                               cn_col = "CN_call",
                               post_col = NULL,
-                              rel_col = "CN_reliability") {
+                              rel_col = "CN_reliability",
+                              min_called_fraction = 0.5) {
   level <- match.arg(level)
+  .check_min_called_fraction(min_called_fraction)
   if (!is.null(post_col)) {
     warning("`post_col` is deprecated and ignored: summarize_cn_mode() now ",
             "returns `mean_CN_reliability` and `min_CN_reliability` ",
@@ -116,12 +129,16 @@ summarize_cn_mode <- function(df,
   out <- lapply(grouped, function(idx) {
     g <- dat[idx, , drop = FALSE]
     rel <- if (has_rel) g[[rel_col]][!is.na(g[[rel_col]])] else numeric(0)
+    called_fraction <- .called_fraction(g[[cn_col]], g$Start, g$End)
+    cn_mode <- mode(g[[cn_col]])
+    if (called_fraction < min_called_fraction) cn_mode <- cn_mode[NA_integer_]
     row <- list(
       Sample              = g$Sample[1],
-      CN_mode             = mode(g[[cn_col]]),
+      CN_mode             = cn_mode,
       mean_CN_reliability = if (length(rel)) mean(rel) else NA_real_,
       min_CN_reliability  = if (length(rel)) min(rel) else NA_real_,
-      n_windows           = nrow(g)
+      n_windows           = nrow(g),
+      called_fraction     = called_fraction
     )
     if ("Chr" %in% group_vars)     row$Chr      <- g$Chr[1]
     if ("chrID.1" %in% group_vars) row$chrID.1  <- g$chrID.1[1]
@@ -134,7 +151,8 @@ summarize_cn_mode <- function(df,
   want <- c("Sample",
             if (level %in% c("chromosome", "chromosome-arm")) "Chr",
             if (level == "chromosome-arm") c("chrID.1", "chrID.2"),
-            "CN_mode", "mean_CN_reliability", "min_CN_reliability", "n_windows")
+            "CN_mode", "mean_CN_reliability", "min_CN_reliability", "n_windows",
+            "called_fraction")
   res <- res[want]
 
   rownames(res) <- NULL
@@ -151,8 +169,9 @@ summarize_cn_mode <- function(df,
 #' @param level Character. Merge level: 'chromosome', 'chromosome-arm', or 'sample'.
 #'
 #' @return Data.frame with columns `Sample`, `Chr`, `CN_HMM`, `CN_area`,
-#'   `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`
-#'   and `HMM_n_windows`.
+#'   `HMM_mean_CN_reliability`, `HMM_min_CN_reliability`, `area_diff_prob`,
+#'   `HMM_n_windows` and `HMM_called_fraction` (the `called_fraction` of
+#'   [summarize_cn_mode()]; `NA` for summaries made before it existed).
 #'
 #' @importFrom dplyr rename
 #' @importFrom tidyr pivot_longer as_tibble
@@ -226,14 +245,16 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
   rename_map <- c(CN_mode = "CN_HMM",
                   mean_CN_reliability = "HMM_mean_CN_reliability",
                   min_CN_reliability = "HMM_min_CN_reliability",
-                  n_windows = "HMM_n_windows")
+                  n_windows = "HMM_n_windows",
+                  called_fraction = "HMM_called_fraction")
   for (old in names(rename_map)) {
     if (old %in% names(out)) names(out)[names(out) == old] <- rename_map[[old]]
   }
 
   # Ensure all columns exist and ordered as requested
   want <- c("Sample", "Chr", "CN_HMM", "CN_area", "HMM_mean_CN_reliability",
-            "HMM_min_CN_reliability", "area_diff_prob", "HMM_n_windows")
+            "HMM_min_CN_reliability", "area_diff_prob", "HMM_n_windows",
+            "HMM_called_fraction")
   missing <- setdiff(want, names(out))
   for (m in missing) out[[m]] <- NA
   out <- out[want]
@@ -249,17 +270,22 @@ merge_cn_summary_with_estimates <- function(hmm_summarized,
 #'
 #' @param hmm_CN_obj An object of class `hmm_CN` as returned by `hmm_estimate_CN_multi`,
 #'   or a data.frame with columns `Sample`, `Chr`, `Start`, `End`, `CN_call`, and `post_max`.
+#' @param min_called_fraction Numeric in `[0, 1]`. Passed to
+#'   [summarize_cn_mode()]: chromosomes with less than this fraction of their
+#'   span called (e.g. after [filter_hmm_CN()]) get `NA`. Default `0.5`.
 #'
 #' @return A data.frame with samples as rows and chromosomes as columns, where each cell
-#'   contains the modal copy number call for that sample-chromosome combination.
+#'   contains the modal copy number call for that sample-chromosome combination,
+#'   or `NA` when too little of the chromosome has a call.
 #'
 #' @importFrom dplyr select
 #' @importFrom tidyr pivot_wider
 #' @importFrom tibble column_to_rownames
 #'
 #' @export
-export_mappoly <- function(hmm_CN_obj){
-  cn_chr <- summarize_cn_mode(hmm_CN_obj, level = "chromosome")
+export_mappoly <- function(hmm_CN_obj, min_called_fraction = 0.5){
+  cn_chr <- summarize_cn_mode(hmm_CN_obj, level = "chromosome",
+                              min_called_fraction = min_called_fraction)
 
   aneu <- cn_chr |>
     select(Sample, Chr, CN_mode) |>

@@ -268,7 +268,7 @@ Use this section to explain the two diagnostic figures to a user (e.g. for a fig
    - `rel_depth`: posterior of the called CN from the window's own z, with a prior of 0.9 on the sample's most common CN.
    - `rel_sample_baf`: the agreement and fit terms computed once for the sample's baseline CN; lowers depth-only calls when the BAF of the rest of the genome does not back the baseline ploidy.
    - `rel_depth_fit`: 1 when the window z is within 2.5 SD of the called state's mean; decays beyond.
-   - What to expect: calls backed by BAF and depth score close to 1; depth-only calls (no heterozygous markers) score at most `z_no_baf_scale` (default 0.9) and need a clear depth shift when they depart from the baseline CN; calls contradicted by BAF score 0.3 or less; samples or segments with dispersed BAF, or a baseline ploidy not backed by BAF, score low. `post_max` alone is near 1 for most windows, including wrong calls. Low values warrant manual inspection or `filter_hmm_CN()`. See `docs/CN_reliability_tutorial.Rmd`.
+   - What to expect: calls backed by BAF and depth score close to 1; depth-only calls (no heterozygous markers) score at most `z_no_baf_scale` (default 0.9) and need a clear depth shift when they depart from the baseline CN; calls contradicted by BAF score 0.3 or less; calls whose BAF peaks are too wide to resolve (common at high ploidy) score like depth-only calls; samples whose BAF shows no peaks at the positions of their baseline ploidy (messy data or wrong baseline) score close to 0 in every window. The scale does not depend on ploidy, so one threshold (e.g. 0.5) works across ploidies. `post_max` alone is near 1 for most windows, including wrong calls. Low values warrant manual inspection or `filter_hmm_CN()`. See `docs/CN_reliability_tutorial.Rmd`.
    - Results from Qploidy2 ≤ 1.25.1 use an older definition with much lower values (most below 0.3); re-run `hmm_estimate_CN()` before applying current thresholds.
 
 **`w_baf` (BAF weight).** `sqrt(min(1, n_het / q))`, where `n_het` is the number of heterozygous dosage calls in the window and `q` is a quantile (`het_quantile`) of `n_het` across windows. It tempers the BAF emission in the HMM (`ll = llz + w_baf * llb`), so windows with few heterozygous markers are called mostly from depth (z). When `exp_ploidy` ≈ 1, `w_baf = 1`.
@@ -374,6 +374,7 @@ multi_esti_filtered <- filter_hmm_CN(
 
 - `min_CN_reliability = 0`: no filter. `0.5` (default) removes calls contradicted by BAF and failed samples. Above `0.9` (e.g. `0.95`) also removes depth-only calls, keeping only BAF-supported ones
 - `min_post_max`: useful when keeping z-score-only calls but filtering poor HMM fits
+- `min_mean_reliability` (default `NULL`): masks every window of samples whose mean `CN_reliability` (computed before this call's masking) is below the value, e.g. `0.5` to drop samples with a wrong baseline ploidy or messy BAF as a whole. `count_types()$low_reliability` lists the same samples without masking them
 
 ## 8. Population Summary
 
@@ -381,6 +382,10 @@ multi_esti_filtered <- filter_hmm_CN(
 # Classify samples as euploid / aneuploid / segmental
 types_df <- count_types(multi_esti_filtered)
 str(types_df)  # named list of sample IDs per category
+# Chromosomes with < min_called_fraction (default 0.5) of their span called
+# (mostly masked by filter_hmm_CN()) are left unclassified, so a small kept
+# segment doesn't make the whole chromosome aneuploid. karyotype_notation()
+# uses the same rule: ChrCN is NA, but the segment is still in Segment.
 
 # Samples whose mean CN_reliability is below 0.5 (adjust with
 # min_mean_reliability). They stay in their category; inspect their calls
@@ -485,6 +490,10 @@ Rules for `batches`: a sample in more than one batch is an error; object samples
 ```r
 summ_chr    <- summarize_cn_mode(final_res, level = "chromosome")
 summ_sample <- summarize_cn_mode(final_res, level = "sample")
+# CN_mode is NA when less than min_called_fraction (default 0.5) of the
+# chromosome/sample span has a call (e.g. most windows masked by
+# filter_hmm_CN()); see the called_fraction column. Use 0 to always report
+# the mode of the remaining calls.
 
 write.csv(summ_chr,    "CN_by_chromosome.csv")
 write.csv(summ_sample, "CN_by_sample.csv")
@@ -513,7 +522,7 @@ export_VCF(dosages, file = "output_CN_dosages.vcf")
 ### MAPpoly export
 
 ```r
-for_mappoly <- export_mappoly(final_res)
+for_mappoly <- export_mappoly(final_res)  # min_called_fraction = 0.5: NA for mostly masked chromosomes
 # Pass to MAPpoly::filter_aneuploidy() to remove aneuploid chromosomes before mapping
 ```
 

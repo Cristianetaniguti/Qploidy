@@ -105,17 +105,17 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c("ll_em", "ll_hist"))
 #'
 #' @section CN reliability:
 #' \code{CN_reliability} is meant to be read as the probability that the window's CN call is correct. \code{post_max} alone is not suited for this: it is close to 1 for most windows, including wrong calls, because it only measures how well the called state beats the other states under the fitted model. \code{CN_reliability} multiplies it by checks of the evidence behind the call:
-#' \deqn{CN\_reliability = post\_max \times [s \cdot agree \cdot fit + (1 - s) \cdot z\_no\_baf\_scale \cdot depth \cdot sample\_baf] \times depth\_fit}
+#' \deqn{CN\_reliability = post\_max \times [s \cdot fit + (1 - s \cdot fit) \cdot z\_no\_baf\_scale \cdot depth] \times [1 - s (1 - agree)] \times sample\_baf \times depth\_fit}
 #' Each term is returned as a column of \code{by_window}:
 #' \itemize{
 #'   \item \code{rel_baf_support} (\eqn{s}) - share of the score resting on BAF: \code{min(1, n_het / 30)}.
 #'   \item \code{rel_baf_agree} - 1 when the heterozygous BAFs fit the peaks of the called CN at least as well as those of any other CN in \code{cn_grid}; falls to 0.3 when another CN clearly fits better. Evaluated over runs of consecutive windows with the same call.
-#'   \item \code{rel_baf_fit} - 1 when the heterozygous BAFs sit tightly on the peaks expected for the called CN, falling to 0 when they are no better than noise (dispersed BAF).
+#'   \item \code{rel_baf_fit} - how well the window's heterozygous BAFs resolve the peaks expected for the called CN: 1 for tight peaks, falling to 0 when they are no better than noise. Peaks get closer as CN grows, so the same BAF noise resolves them less well at high CN; poorly resolved peaks shift the score to depth (\eqn{s \cdot fit} is the share resting on BAF) instead of counting against the call.
 #'   \item \code{rel_depth} - posterior of the called CN from the window's own z, with a prior of 0.9 on the sample's most common CN. A depth-only call that departs from the baseline needs a clear depth shift to score high.
-#'   \item \code{rel_sample_baf} - agreement and fit computed once for the sample's most common CN over all well-supported windows; lowers depth-only calls when the rest of the genome does not back the baseline ploidy.
+#'   \item \code{rel_sample_baf} - whether the BAF peaks of the sample's well-supported windows at its most common CN sit at the positions expected for that CN (\code{1/CN, 2/CN, ...}), whatever their width (see \code{\link{baf_peak_position_z}}). Close to 1 for a sample with clear peaks, including wide peaks at high ploidy; close to 0 when the sample's BAF shows no peaks or peaks at other positions (messy data or a wrong baseline ploidy). It multiplies every window of the sample.
 #'   \item \code{rel_depth_fit} - 1 when the window z is within 2.5 standard deviations of the mean of the called state, decaying beyond.
 #' }
-#' A call supported by BAF and depth scores up to 1; a call supported by depth only scores at most \code{z_no_baf_scale}; a call contradicted by BAF scores 0.3 or less; a sample with dispersed BAF or a baseline ploidy not backed by BAF scores low in every window. In simulations the score is conservative in its middle range: calls scoring 0.1-0.85 were correct more often than the score suggests.
+#' A call supported by BAF and depth scores up to 1; a call supported by depth only scores at most \code{z_no_baf_scale}; a call contradicted by BAF scores 0.3 or less; a call whose BAF peaks are too wide to resolve (common at high ploidy) scores as a depth-only call; a sample whose BAF shows no peaks at the positions of its baseline ploidy scores close to 0 in every window. In simulations the score is conservative in its middle range: calls scoring 0.1-0.85 were correct more often than the score suggests.
 #'
 #' @section Required helpers:
 #' This function calls \code{\link{generate_baf_template}}, \code{\link{baf_log_likelihood}}, \code{\link{logsumexp}}, and \code{\link{em_hmm_cn}} which must be available in your package/namespace.
@@ -1544,7 +1544,7 @@ print.hmm_CN <- function(x, ...) {
 #' batch suffix added to the prefix: \code{<prefix>_<batch>_by_window.csv.gz},
 #' \code{<prefix>_<batch>_by_marker.csv.gz} and \code{<prefix>_<batch>_params.rds}.
 #' Each set can be read back independently with \code{\link{read_hmm_CN}}, and
-#' the resulting objects can be combined with \code{\link{merge_qploidy_data}}.
+#' the resulting objects can be combined with \code{\link{merge_qploidy_datas}}.
 #'
 #' @param hmm_CN An object of class 'hmm_CN'.
 #' @param prefix File prefix for output files (character scalar).

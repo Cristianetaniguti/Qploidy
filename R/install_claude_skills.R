@@ -1,71 +1,88 @@
-#' Install Qploidy2 Claude AI Skills
+#' Install Qploidy2 AI Agent Skills
 #'
-#' Downloads the Qploidy2 Claude Code skill files from GitHub and places them
-#' in the \code{.claude/skills/} directory of your current R working directory,
-#' one folder per skill (\code{.claude/skills/<skill>/SKILL.md}). Once
-#' installed, the skills are automatically available to Claude Code when you
-#' open that directory as a project.
+#' Copies the Qploidy2 agent skills shipped with the package
+#' (\code{system.file("skills", package = "Qploidy2")}) into a project folder,
+#' one folder per skill (\code{<dest_dir>/<skill>/SKILL.md}, plus any
+#' \code{references/} files that the skill loads only when needed). The skills
+#' match the installed package version and no internet connection is needed.
 #'
-#' Two skills are installed:
-#' \itemize{
-#'   \item \strong{qploidy2-input-prep}: guides input preparation from VCF,
-#'     Axiom, or Illumina array files.
-#'   \item \strong{qploidy2-analysis}: covers the full analysis pipeline --
-#'     standardization, BAF model selection, HMM copy number estimation,
-#'     filtering, visualization, and export.
-#' }
+#' The skills follow the open Agent Skills format
+#' (\url{https://agentskills.io/}). With the default \code{dest_dir}, Claude
+#' Code loads them when you open the working directory as a project. For other
+#' agents, set \code{dest_dir} to the folder your agent reads skills from, e.g.
+#' \code{.agents/skills/} (Codex, Cursor, GitHub Copilot, Gemini CLI). Skills
+#' can also be installed from GitHub with \code{npx skills add
+#' Breeding-Insight/Qploidy2} (see the package README).
+#'
+#' Two skills are installed: \code{qploidy2-input-prep} (preparing inputs from
+#' VCF, Axiom, or Illumina files) and \code{qploidy2-analysis} (standardization,
+#' HMM copy number estimation, CN reliability check, diagnostics, filtering, and
+#' export). See their \code{SKILL.md} files for the content.
 #'
 #' @param dest_dir Destination directory for the skills. Defaults to
 #'   \code{.claude/skills/} inside the current working directory. Each skill is
-#'   written to \code{<dest_dir>/<skill>/SKILL.md}.
+#'   written to \code{<dest_dir>/<skill>/}.
 #' @param overwrite Logical. If \code{TRUE}, overwrite existing skill files.
 #'   Default is \code{FALSE}.
 #'
 #' @return Invisibly returns the paths of the installed skill files.
 #'
 #' @examples
+#' dest <- file.path(tempdir(), "skills")
+#' install_claude_skills(dest_dir = dest)
+#' list.files(dest, recursive = TRUE)
+#' unlink(dest, recursive = TRUE)
+#'
 #' \dontrun{
+#' # Claude Code, in the current project
 #' install_claude_skills()
+#'
+#' # Agents that read skills from .agents/skills/ (Codex, Cursor, Copilot, ...)
+#' install_claude_skills(dest_dir = file.path(getwd(), ".agents", "skills"))
 #' }
 #'
 #' @export
 install_claude_skills <- function(dest_dir = file.path(getwd(), ".claude", "skills"),
                                   overwrite = FALSE) {
-  base_url <- paste0(
-    "https://raw.githubusercontent.com/",
-    "Breeding-Insight/Qploidy2/main/.claude/skills/"
-  )
+  if (!is.character(dest_dir) || length(dest_dir) != 1L || is.na(dest_dir)) {
+    stop("`dest_dir` must be a single path.")
+  }
+  if (!is.logical(overwrite) || length(overwrite) != 1L || is.na(overwrite)) {
+    stop("`overwrite` must be TRUE or FALSE.")
+  }
 
-  skills <- c("qploidy2-input-prep", "qploidy2-analysis")
+  src_dir <- system.file("skills", package = "Qploidy2")
+  if (!nzchar(src_dir)) {
+    stop("Skill files not found in the installed Qploidy2 package.")
+  }
 
+  rel_files <- list.files(src_dir, recursive = TRUE)
   installed <- character(0)
 
-  for (skill in skills) {
-    skill_dir <- file.path(dest_dir, skill)
-    dest_file <- file.path(skill_dir, "SKILL.md")
+  for (rel_path in rel_files) {
+    dest_file <- file.path(dest_dir, rel_path)
 
     if (file.exists(dest_file) && !overwrite) {
-      message("Skipping ", skill, " (already exists). Use overwrite = TRUE to replace.")
+      message("Skipping ", rel_path,
+              " (already exists). Use overwrite = TRUE to replace.")
       next
     }
 
-    if (!dir.exists(skill_dir)) dir.create(skill_dir, recursive = TRUE)
-
-    url <- paste0(base_url, skill, "/SKILL.md")
-    tryCatch({
-      utils::download.file(url, destfile = dest_file, quiet = TRUE)
-      message("Installed: ", dest_file)
+    if (!dir.exists(dirname(dest_file))) {
+      dir.create(dirname(dest_file), recursive = TRUE)
+    }
+    if (file.copy(file.path(src_dir, rel_path), dest_file, overwrite = TRUE)) {
       installed <- c(installed, dest_file)
-    }, error = function(e) {
-      warning("Failed to download ", skill, ": ", conditionMessage(e))
-    })
+    } else {
+      warning("Failed to copy ", rel_path, " to ", dest_file)
+    }
   }
 
   if (length(installed) > 0) {
     message(
-      "\nSkills installed successfully!\n",
-      "Open this directory in Claude Code and ask Claude about the Qploidy2 workflow.\n",
-      "Or copy the skill folders to any other project's .claude/skills/ folder."
+      "Installed ", length(installed), " skill file(s) in ", dest_dir, ".\n",
+      "Claude Code loads skills from .claude/skills/; other agents often use ",
+      ".agents/skills/ (set dest_dir)."
     )
   }
 

@@ -77,29 +77,34 @@ Files written by `write_hmm_CN()` can be uploaded to the `GenoBrew` Shiny app. I
 
 See the `GenoBrew` [repository](https://github.com/Breeding-Insight/GenoBrew) and [tutorial](https://scribehow.com/viewer/GenoBrew_Interactive_Marker_Panel_Evaluation_CNV_Visualization_and_Curation__4uWloBuPT1WlnCvW2UWiTg) for more information.
 
-## AI assistant (Claude Code)
+## AI assistant (Claude Code and other agents)
 
-`Qploidy2` provides two [Claude Code](https://claude.com/claude-code) skills that guide you through the analysis interactively:
+`Qploidy2` ships two agent skills that guide an AI agent through the analysis. They follow the open [Agent Skills](https://agentskills.io/) format, so they work in [Claude Code](https://claude.com/claude-code), Codex, Cursor, GitHub Copilot, Gemini CLI and other agents that support skills. See each skill for what it covers:
 
-- **`qploidy2-input-prep`**: preparing `data`, `genos`, and `geno.pos` from VCF, Axiom, or Illumina files, including dosage calling with `updog` or `fitPoly`.
-- **`qploidy2-analysis`**: the full pipeline, from batch-effect checks, standardization, and BAF model selection to HMM copy number estimation, filtering, visualization, and export.
+- [`qploidy2-input-prep`](https://github.com/Breeding-Insight/Qploidy2/blob/main/inst/skills/qploidy2-input-prep/SKILL.md): preparing the inputs.
+- [`qploidy2-analysis`](https://github.com/Breeding-Insight/Qploidy2/blob/main/inst/skills/qploidy2-analysis/SKILL.md): running the analysis.
 
-### Install the skills in Claude Code
+### Install the skills
 
-Run this in R from your analysis project folder:
+**From R**, in your analysis project folder (copies the skills of your installed `Qploidy2` version, no internet needed):
 
 ``` r
-Qploidy2::install_claude_skills()
+Qploidy2::install_claude_skills()                                            # Claude Code: .claude/skills/
+Qploidy2::install_claude_skills(dest_dir = file.path(getwd(), ".agents", "skills"))  # Codex, Cursor, Copilot, Gemini CLI
 ```
 
-This creates `.claude/skills/qploidy2-input-prep/SKILL.md` and `.claude/skills/qploidy2-analysis/SKILL.md` in the current working directory. Open that folder in Claude Code and the skills load automatically. Invoke one directly with `/qploidy2-analysis`, or describe what you want and Claude picks the relevant skill. To use them in other projects, copy the skill folders into that project's `.claude/skills/` folder, or into `~/.claude/skills/` to make them available everywhere.
+**With [`npx skills`](https://www.npmjs.com/package/skills)** (requires Node.js; installs the latest skills from GitHub and detects your agents):
 
-### Use in claude.ai
+``` sh
+npx skills add Breeding-Insight/Qploidy2
+npx skills add Breeding-Insight/Qploidy2 -a claude-code -a codex   # choose agents
+```
 
-To use the skills in the claude.ai web or desktop app, download the skill files and add them as custom skills in the app's settings:
+Open the project folder in your agent and the skills load automatically. In Claude Code, invoke one with `/qploidy2-analysis`, or describe what you want and Claude picks the relevant skill. Copy the skill folders to `~/.claude/skills/` (or your agent's global skills folder) to use them in every project.
 
-- [qploidy2-input-prep/SKILL.md](https://raw.githubusercontent.com/Breeding-Insight/Qploidy2/main/.claude/skills/qploidy2-input-prep/SKILL.md)
-- [qploidy2-analysis/SKILL.md](https://raw.githubusercontent.com/Breeding-Insight/Qploidy2/main/.claude/skills/qploidy2-analysis/SKILL.md)
+**In claude.ai** (web or desktop app): download the skill folders from [`inst/skills/`](https://github.com/Breeding-Insight/Qploidy2/tree/main/inst/skills), each with its `references/` folder, and add them as custom skills in the app's settings.
+
+**Agents without skill support:** ask the agent to read `qploidy2-analysis/SKILL.md` inside the folder given by `system.file("skills", package = "Qploidy2")`, or add that instruction to your project's `AGENTS.md`.
 
 ### Example prompts
 

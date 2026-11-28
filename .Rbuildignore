@@ -25,3 +25,5 @@ $run_dev.*
 ^\.claude$
 ^\.httr-oauth$
 ^CLAUDE\.md$
+^AGENTS\.md$
+^\.agents$

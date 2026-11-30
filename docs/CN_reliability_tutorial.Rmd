@@ -60,8 +60,9 @@ multiplies it by checks of the evidence behind the call.
 
 $$
 CN\_reliability = post\_max \times
-\big[\, s \cdot agree \cdot fit \;+\; (1 - s) \cdot z\_no\_baf\_scale \cdot depth \cdot sample\_baf \,\big]
-\times depth\_fit
+\big[\, s \cdot fit \;+\; (1 - s \cdot fit) \cdot z\_no\_baf\_scale \cdot depth \,\big]
+\times \big[\, 1 - s\,(1 - agree) \,\big]
+\times sample\_baf \times depth\_fit
 $$
 
 Every term is returned as a column of `by_window`, so you can always see which
@@ -69,25 +70,32 @@ one lowered a score.
 
 | Column | Question it answers | Values |
 |---|---|---|
-| `rel_baf_support` ($s$) | How much of the score can rest on BAF? | `min(1, n_het / 30)`: 0 with no heterozygous markers, 1 from 30 on |
-| `rel_baf_agree` ($agree$) | Do the heterozygous BAFs fit the peaks of the called CN at least as well as those of any other CN? | 1 if yes; falls to 0.3 when another CN clearly fits better |
-| `rel_baf_fit` ($fit$)| Do the heterozygous BAFs form peaks at all for the called CN? | 1 for tight peaks; 0 when the BAFs are as spread as noise |
-| `rel_depth` ($depth$)| From the window's own z-score, how likely is the called CN, knowing that most of the genome sits at the sample's baseline CN? | 0 to 1 |
-| `rel_sample_baf` ($sample_baf$) | Does the BAF of the whole sample back its baseline (most common) CN? | 0 to 1, same value in every window of a sample |
-| `rel_depth_fit` ($depth_fit$)| Is the window's z-score where the called CN expects it? | 1 within 2.5 standard deviations; decays beyond |
+| `rel_baf_support` ($s$) | How many heterozygous markers does the window have? | `min(1, n_het / 30)`: 0 with no heterozygous markers, 1 from 30 on |
+| `rel_baf_fit` ($fit$) | How well do the heterozygous BAFs resolve the peaks expected for the final called CN? | 1 for tight peaks; 0 when the BAFs are as spread as noise |
+| `rel_baf_agree` ($agree$) | Do the heterozygous BAFs fit the peaks of the final called CN at least as well as those of any other CN? | 1 if yes; falls to 0.3 when another CN clearly fits better |
+| `rel_depth` ($depth$) | From the window's own z-score, how likely is the final called CN, knowing that most of the genome sits at the sample's baseline CN? | 0 to 1 |
+| `rel_sample_baf` ($sample\_baf$) | Do the BAF peaks of the whole sample sit at the positions expected for its baseline (most common) CN (`1/CN, 2/CN, ...`), whatever their width? | close to 1 for clear peaks, close to 0 for no peaks or peaks elsewhere; same value in every window of a sample |
+| `rel_depth_fit` ($depth\_fit$) | Is the window's z-score where the final called CN expects it? | 1 within 2.5 standard deviations; decays beyond |
 
 How to read the formula:
 
-* **With plenty of heterozygous markers** ($s = 1$) the score rests on BAF:
-  `post_max × agree × fit × depth_fit`. A call that BAF and depth both
+* **The first bracket chooses the evidence.** $s \cdot fit$ is the share of the
+  score that rests on BAF; the rest rests on depth. With many heterozygous
+  markers and tight peaks ($s \cdot fit = 1$), a call that BAF and depth both
   support reaches **1**.
 * **With no heterozygous markers** ($s = 0$) the score rests on depth:
   `post_max × z_no_baf_scale × depth × sample_baf × depth_fit`. It can reach at
   most `z_no_baf_scale` (**0.9** by default), and only when the depth evidence
   for the called CN is clear.
-* **In between**, the two parts are mixed in proportion to $s$.
-* When BAF and depth disagree, BAF is trusted more: a call that BAF
-  contradicts scores **0.3 or less**, however confident the HMM is.
+* **Peaks too wide to resolve** ($fit$ near 0, common at high ploidy) are not
+  held against the call: the score moves to depth and behaves like a depth-only
+  call. So the score does not drop with ploidy for the same BAF noise.
+* **The second bracket is a veto.** When the BAF fits another CN better
+  ($agree = 0.3$), the score is multiplied by about 0.3, however confident the
+  HMM is and whatever the fit.
+* **$sample\_baf$ checks the sample as a whole.** When the sample's BAF shows no
+  peaks at the positions of its baseline CN (failed sample, or wrong baseline
+  ploidy), every window of the sample scores close to 0.
 
 # Simulating samples
 
@@ -190,8 +198,8 @@ summarize_rel(add_truth(ref_res, ref_sim))
 **What to expect.** Every call, including the gain on Chr3, is backed by BAF
 peaks at the right positions and by depth, so every window scores close to
 1. On Chr3 `rel_depth` is lower than elsewhere because one window's z-score
-alone cannot fully prove a gain, but with full BAF support ($s = 1$) that term
-does not enter the score.
+alone cannot fully prove a gain, but with full BAF support ($s \cdot fit = 1$)
+that term does not enter the score.
 
 In `plot_cn_track()` the CN segments (bottom track) are coloured by
 `CN_reliability`.
@@ -222,8 +230,6 @@ mix_sim <- sim_cn_sample("mixed_baf", mix_chrs, seed = 12)
 mix_res <- run_hmm(mix_sim)
 mix_bw <- add_truth(mix_res, mix_sim)
 summarize_rel(mix_bw)
-
-plot_cn_track(mix_res)$arranged
 ```
 
 **What to expect.**
@@ -278,15 +284,14 @@ dis_chrs <- rbind(
 dis_sim <- sim_cn_sample("disagreement", dis_chrs, seed = 13)
 dis_res <- run_hmm(dis_sim)
 summarize_rel(add_truth(dis_res, dis_sim))
-
 ```
 
 **What to expect.**
 
 * **Chr5.** The HMM follows the depth and calls 3 copies with `post_max`
-  near 1. The BAF does not fit a triploid pattern (`rel_baf_agree = 0.3`,
-  `rel_baf_fit` near 0), so the call scores close to 0. This is the kind of
-  call `post_max` cannot flag.
+  near 1. The BAF fits the tetraploid peaks better than the triploid ones
+  (`rel_baf_agree = 0.3`), so the score is capped at about 0.3, below the
+  default filter. This is the kind of call `post_max` cannot flag.
 * **Chr3.** Here the HMM is torn between the depth (5 copies) and the BAF
   (4 copies). It keeps 4 copies, which is correct, but with a low `post_max`,
   so the score is low as well: the call is right, yet the evidence is
@@ -317,8 +322,9 @@ plot_cn_track(dis_res, dis_sim, sample_id = "disagreement")$arranged
 # Scenario 3: ploidy and BAF dispersion
 
 BAF peaks get wider with noisy genotyping, low depth, or contamination. The
-same amount of noise hurts higher ploidies more because their peaks are closer
-together: 0.5 apart in a diploid, 0.33 in a triploid, 0.25 in a tetraploid.
+same amount of noise blurs the peaks of higher ploidies first because they are
+closer together: 0.5 apart in a diploid, 0.33 in a triploid, 0.25 in a
+tetraploid.
 
 Below, diploid, triploid and tetraploid samples (each with one chromosome
 carrying an extra copy) are simulated with increasing BAF spread, given as the
@@ -359,20 +365,21 @@ ggplot(hist_df[hist_df$baf > 0.05 & hist_df$baf < 0.95, ], aes(x = baf)) +
 **What to expect.**
 
 * **Tight peaks** (sd 0.03): every ploidy scores close to 1.
-* **Wider but distinct peaks** (sd 0.045): diploids and triploids are barely
-  affected; tetraploids lose a little. The mean reliability of the sample is
-  lower, but calls are not discarded at the default threshold.
-* **Overlapping peaks** (sd 0.06): diploids are still fine, triploids drop,
-  and tetraploids score low even though most calls are correct. The score is
-  conservative here: when BAF peaks cannot be told apart, BAF can no longer
-  confirm the call, and the score says so.
-* **No peaks** (sd 0.12): the baseline ploidy itself is usually wrong and every
-  window scores close to 0. A sample whose mean `CN_reliability` is this low
-  should be treated as failed, not filtered window by window.
+* **Wider but distinct peaks** (sd 0.045, and sd 0.06 in diploids and
+  triploids): calls stay correct and still score close to 1. `rel_baf_fit`
+  drops in triploids and tetraploids, but that only moves part of the score
+  from BAF to depth, which supports the same calls.
+* **Overlapping peaks in tetraploids** (sd 0.06): BAF can no longer resolve the
+  peaks (`rel_baf_fit` near 0.25), so the score rests mostly on depth. Some
+  calls are now wrong, and the mean score falls to match the fraction of
+  correct calls instead of dropping because of the ploidy.
+* **No peaks** (sd 0.12): the baseline ploidy itself is usually wrong, and
+  `rel_sample_baf` brings every window close to 0. A sample whose mean
+  `CN_reliability` is this low should be treated as failed, not filtered
+  window by window.
 
-`rel_baf_fit` is the term that carries this. A segment with dispersed BAF
-inside an otherwise clean sample is scored low in the same way, only for
-that segment.
+A segment with dispersed BAF inside an otherwise clean sample is scored like a
+depth-only call: up to 0.9 when depth supports it.
 
 # How well does the score match the truth?
 
@@ -451,13 +458,17 @@ ggplot(both[both$windows > 0, ],
 **What to expect.** A score that is a perfect probability follows the dashed
 diagonal.
 
-* **High scores can be trusted**: calls scoring above 0.95 are almost always
+* **High scores can be trusted**: from about 0.7 up, the score is close to
+  the fraction of correct calls, and calls scoring above 0.95 are almost always
   correct.
 * **Very low scores (below 0.1) are mostly wrong calls.**
-* **The middle range is conservative**: calls scoring between 0.1 and 0.85
-  are correct more often than their score suggests. These are mostly correct
-  calls in samples or segments with dispersed BAF, where the call cannot be
-  confirmed.
+* **Between 0.1 and 0.7 the score is conservative**: calls there are correct
+  more often than their score suggests. This range mixes two kinds of windows.
+  Calls at the baseline CN on chromosomes without any change are nearly always
+  correct, but the HMM was less sure of them (lower `post_max`). Calls on
+  chromosomes whose depth shifted without a copy-number change are mostly
+  wrong. The score cannot tell them apart, so read it here as "check this
+  window", not as an exact probability.
 * `post_max` is far from the diagonal: its highest group contains many wrong
   calls, which is why it should not be used alone to filter.
 
@@ -497,10 +508,10 @@ aggregate(CN_reliability ~ Sample, all_bw, function(x) round(mean(x), 2))
 | No heterozygous markers, call at the sample's baseline CN | up to 0.9 | `rel_baf_support = 0` |
 | No heterozygous markers, gain or loss with a clear depth shift | up to 0.9 | `rel_depth` near 1 |
 | No heterozygous markers, gain or loss with a weak depth shift | low | `rel_depth` |
-| BAF fits another CN better than the one called | 0.3 or less | `rel_baf_agree` |
-| BAF peaks wider but distinct | somewhat lower | `rel_baf_fit` |
-| BAF too dispersed to show peaks (segment or whole sample) | close to 0 | `rel_baf_fit` |
-| Baseline ploidy of the sample not backed by its BAF | low in every window | `rel_baf_agree`, `rel_sample_baf` |
+| BAF fits another CN better than the one called | about 0.3 or less | `rel_baf_agree` |
+| BAF peaks too wide to resolve (common at high ploidy) | like a depth-only call, up to 0.9 | `rel_baf_fit` low, `rel_depth` |
+| A segment with dispersed BAF in an otherwise clean sample | like a depth-only call, up to 0.9 | `rel_baf_fit` |
+| Whole sample without BAF peaks at its baseline CN (failed sample or wrong baseline ploidy) | close to 0 in every window | `rel_sample_baf` |
 | Window depth far from the called state | low | `rel_depth_fit` |
 
 Limits to keep in mind:
@@ -509,8 +520,9 @@ Limits to keep in mind:
   from a real copy-number change. Such calls score up to 0.9.
 * The score checks each call against the evidence in its own window or run of
   windows. A copy-number change smaller than the window, or one the HMM merged
-  into a neighbouring segment, lowers `rel_baf_fit` or `rel_depth_fit` but is
+  into a neighbouring segment, can lower `rel_baf_agree` or `rel_depth_fit` but is
   not located by the score.
-* Results computed with Qploidy2 1.25.1 or earlier use an older definition of
-  `CN_reliability` with much lower values. Re-run `hmm_estimate_CN()` before
-  applying the thresholds above.
+* Results computed with earlier versions use other definitions of
+  `CN_reliability`: with Qploidy2 1.25.1 or earlier values are much lower, and
+  with 1.26.0 they drop with ploidy. Re-run `hmm_estimate_CN()` with 1.26.1 or
+  later before applying the thresholds above.

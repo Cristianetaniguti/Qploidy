@@ -43,9 +43,9 @@ Refer to [this publication](https://doi.org/10.5061/dryad.pc866t1vd) for more in
 To start, download the example dataset to your local directory:
 
 ```{r}
-vcf_path_web <- "https://github.com/Breeding-Insight/BIGapp-PanelHub/raw/refs/heads/long_seq/alfalfa/GenoBrew_example/alfalfa_F1_marker_panel_dataset_publicly_available.vcf.gz"
-download.file(vcf_path_web, destfile = "alfalfa_F1_marker_panel_dataset_publicly_available.vcf.gz")
-vcf_path_local <- "alfalfa_F1_marker_panel_dataset_publicly_available.vcf.gz"
+vcf_path_web <- "https://github.com/Breeding-Insight/BIGapp-PanelHub/raw/refs/heads/long_seq/alfalfa/GenoBrew_example/20201030_BI_Alfalfa_allsnps_F1.vcf.gz"
+download.file(vcf_path_web, destfile = "20201030_BI_Alfalfa_allsnps_F1.vcf.gz")
+vcf_path_local <- "20201030_BI_Alfalfa_allsnps_F1.vcf.gz"
 ```
 
 # Remarks
@@ -135,6 +135,7 @@ x-axis = genomic positions
 ```{r}
 samples <- unique(data$SampleName)
 plot_raw(data = data, 
+         type = c("het","ratio_hist", "R"),
          geno.pos = geno.pos,
          sample = samples[1])
 ```
@@ -297,8 +298,8 @@ qploidy_standardization5 <- standardize(
   ploidy.standardization = 4, # Set to known or most frequent ploidy
   threshold.n.clusters = 5,   # Minimum clusters for marker retention 
   threshold.missing.geno = 0.9,
-  min.depth = 30, 
-  max.depth = 600,
+  min.depth = 10, 
+  max.depth = 700,
   n.cores = 2,
   out_filename = "standardization.tsv.gz",
   verbose = TRUE
@@ -311,19 +312,19 @@ qploidy_standardization5
 The graphics below provides a visual explanation of how the standardization worked for 6 different markers:
 
 ```{r}
-plot_geno_by_marker(qploidy_standardization5, alpha = 0.1, marker = c(1,19,24,51,56,57))
+plot_geno_by_marker(qploidy_standardization5, alpha = 0.1, marker = c(9,24,25,27,63,70))
 ```
 
 Observe three different situations:
 
-- The second, fourth, fifth and sixth markers: these markers had at least two samples included in the `genos` 
+- The first, second, third and fifth markers: these markers had at least two samples included in the `genos` 
 data.frame above (reference samples) for each dosage expected considering the ploidy defined at `ploidy.standardization = 4`.
 Therefore, standardization could be performed for all the dosages. It re-position the centroids of ratios dosage clusters (red dots) 
 to the expected position (blue dots). After standardization every markers have dosage clusters centroids in same positions, making
 possible to combine them for sample, chromosome or chromosome region level BAF distribution evaluation.
-- The first marker don't have samples representing three of the dosages (2,3,4) and therefore the marker
+- The fourth marker don't have samples representing two of the dosages (3, 4) and therefore the marker
 was filtered out and will not contain a BAF for downstream analysis (but kept for z-score). 
-- The third marker in the figure don't have samples
+- The sixth marker in the figure don't have samples
 with dosage 4, missing a single cluster but also discarded given that the defined argument `threshold.n.clusters = 5` requires
 at least two samples for all five clusters.
 
@@ -339,8 +340,8 @@ qploidy_standardization <- standardize(
   ploidy.standardization = 4,
   threshold.n.clusters = 4,
   threshold.missing.geno = 0.9,
-  min.depth = 30, 
-  max.depth = 600,
+  min.depth = 10, 
+  max.depth = 700,
   n.cores = 2,
   out_filename = "standardization.tsv.gz",
   verbose = TRUE
@@ -349,10 +350,10 @@ qploidy_standardization
 ```
 
 In this case, Qploidy inputs the position of the missing cluster based on the mean distance between the existing ones making
-possible to perform the standardization. In our visual example, the third marker is kept after the change:
+possible to perform the standardization. In our visual example, the sixth marker is kept after the change:
 
 ```{r}
-plot_geno_by_marker(qploidy_standardization, alpha = 0.1, marker = c(1,19,24,51,56,57))
+plot_geno_by_marker(qploidy_standardization, alpha = 0.1, marker = c(9,24,25,27,63,70))
 ```
 
 The function also generates the Qploidy file `standardization.tsv.gz` that you can reload in another session to recover the
@@ -402,11 +403,11 @@ and another using `nQuack` EM functions:
 
 - EM approach BAF model selection: has a robust EM algorithm able to return tailored parameters for the selected distribution to users
 - Grid approach BAF model selection: does not use an EM algorithm but a grid of parameters to be tested, 
-which is less time- and computationally demanding but may not provide the best parameters for this step.
+which is less time and computationally demanding but may not provide the best parameters for this step.
 The results from this step are initial parameters for the HMM, 
 which will be further optimized by the EM algorithm implemented in the HMM.
 
-This current tutorial apply the "grid approach". Check tutorial [Qploidy2 and nQuack integration]() for running the EM approach using nQuack.
+This current tutorial apply the "grid approach". Check tutorial [Qploidy2 and nQuack integration](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html) for running the EM approach using nQuack.
 
 This step helps determine the most likely ploidy and mixture 
 model parameters for BAF. The selected approach and model will be used in the `Qploidy2` HMM for copy number estimation. 
@@ -463,7 +464,7 @@ res
 Not that the HMM multipoint approach consider the marker position order based on the reference genome used. 
 Therefore, changing the reference genome may change the results.
 
-**Warning**: Avoid to use unlikely copy numbers for your specie to decrease the number of tested scenarios.
+**Warning**: Avoid to use unlikely copy numbers for your specie in the `cn_grid` parameter to decrease the number of tested scenarios.
 
 `Qploidy2` has different ways to visualize the estimated karyotype:
 
@@ -527,7 +528,7 @@ it by checks of the evidence behind the call (see the
 Despite not having the same peak resolution as the standardized data, the HMM was robust enough to retun correct result (CN 4) for all chromosomes. 
 The standardization will be more critical for more complex scenarios, such as messy ratios, and/or presence of loss or gain of chromosomes. We have some example further in this tutorial.
 
-```{r}
+```{r, eval=FALSE}
 # Individual panels
 p$baf
 p$z
@@ -566,18 +567,14 @@ compare_cn_track(hmm_CN = multi_esti,
 
 # Filter by CN call according to quality metrics
 
-`filter_hmm_CN()` masks CN calls that do not meet user-defined quality thresholds by replacing `CN_call`,
-`post_max`, `CN_reliability`, and all `post_CN*` posteriors with `NA`.  Masked windows are treated as
+`filter_hmm_CN()` masks CN calls that do not meet user-defined quality thresholds by replacing `CN_call` with `NA`.  Masked windows are treated as
 missing by all downstream plotting and export functions.
 
-The two most commonly used thresholds are:
-
-* `min_CN_reliability` — minimum `CN_reliability`, the probability-like score that the call is
-  correct. The default `0.5` removes calls contradicted by BAF and windows of failed samples.
-  Calls supported by depth only (no heterozygous markers) score at most `z_no_baf_scale`
-  (default `0.9`), so a threshold above that (e.g. `0.95`) keeps only BAF-supported calls.
-* `min_post_max` — the raw HMM posterior probability for the called CN state, regardless of BAF support.
-  Useful when you want to retain z-score-only calls but still discard low-confidence HMM calls.
+The two most commonly used thresholds is the `min_CN_reliability`. It defined a minimum `CN_reliability`, 
+the probability-like score that the call is correct. The default `0.5` removes calls 
+contradicted by BAF and windows of failed samples. Calls supported by depth only 
+(no heterozygous markers) score at most `z_no_baf_scale` (default `0.9`), so a threshold 
+above that (e.g. `0.95`) keeps only BAF-supported calls.
 
 ```{r}
 multi_esti_filtered <- filter_hmm_CN(multi_esti, 
@@ -624,16 +621,49 @@ Strong horizontal lines separate CN blocks; dashed lines separate the ploidy-cat
 
 ```{r}
 p_summ <- compare_cn_track_summary(multi_esti, 
-                                   samples_to_plot = c(types_df$aneuploid,types_df$segmental))
+                                   samples_to_plot = c(unlist(types_df$by_cn$`6x`),types_df$aneuploid,types_df$segmental))
 p_summ
 
 p_summ <- compare_cn_track_summary(multi_esti_filtered, 
-                                   samples_to_plot = c(types_df$aneuploid,types_df$segmental))
+                                   samples_to_plot = c(unlist(types_df$by_cn$`6x`),types_df$aneuploid,types_df$segmental))
 p_summ
 ```
 
 You can plot specific samples of interest by providing a vector of sample IDs to the `samples_to_plot` argument.
 
+The `count_types` function provides a summary on samples that present low CN call reliability. 
+You can explore details about these specific samples by using the `plot_cn_track`:
+
+```{r}
+p <- plot_cn_track(multi_esti, sample_id = types_df$by_cn$`6x`$euploid[1])
+p$arranged
+
+```
+
+They usually present higher dispersion on the peak distributions, or the peaks are not 
+exactly positioned where it is expected, or the zscore disagree with the BAF. Check the 
+most likely reason why the reliability is low by verifying the plot and its components at:
+
+```{r}
+library(dplyr)
+check_tb <- multi_esti$by_window %>%
+  filter(Sample == types_df$by_cn$`6x`$euploid[1]) %>%
+  select(Sample, Chr, CN_call, starts_with("rel_"))
+
+head(check_tb)
+summary(check_tb[,4:9])
+```
+
+Here is how to interpret each one of these values. Check tutorial 
+[Understanding CN reliability](https://Breeding-Insight.github.io/Qploidy2/CN_reliability_tutorial.html)
+for further details:
+
+* `rel_baf_support` counts heterozygous markers in the window, divided by 30 and capped at 1. 85-113: median 0.57 (about 17 heterozygous markers per window), range 0.10–1.00. There are enough markers for a meaningful BAF test, so the low score is not caused by a lack of data.
+* `rel_baf_agree` is 1 when no other CN fits the BAF peaks better than the called one, and drops toward 0.3 when another CN fits clearly better. 85-113: mostly 1 (mean 0.92, minimum 0.38). Few windows have a clearly better alternative CN. With the other columns, this suggests every CN in the grid fits about equally badly, rather than the called one being right.
+* `rel_baf_fit` measures how tight the BAFs are around the peaks expected for the called CN. 85-113: median 0.06, and at least a quarter of windows are at 0. In most windows the BAFs are about as spread out as random values around the expected peaks. This is the first sign of a BAF problem.
+* `rel_depth` is how strongly depth supports the called CN. 85-113: 0.80–1.00, median 0.97. Depth is healthy and consistent with the calls.
+* `rel_depth_fit` is an outlier check on the window's z-score. 85-113: 1 in every window. No depth outliers.
+* `rel_sample_baf` is a sample-wide check that the BAF peaks sit where the main CN predicts. 85-113: 0.0029 in every window. This is the main reason for the low score. The underlying peak test is about 0.24, which is what you'd expect if the sample's BAFs had no peaks at all. Because this factor multiplies every window, no window can score above about 0.003.
 
 # Re-standardization (Optional)
 
@@ -681,18 +711,28 @@ re_multi_esti <- hmm_estimate_CN_multi(
   cn_grid =  c(2,3,4,5,6))
 
 re_multi_esti_filtered <- filter_hmm_CN(re_multi_esti, 
-                                        min_CN_reliability = 0.5, 
-                                        min_post_max = 0.25)
+                                        min_CN_reliability = 0.5)
 
 # CNV profiles before
-compare_cn_track(hmm_CN = multi_esti_filtered,
-                 samples_to_plot = samples[1:50],
-                 facet_ncol = 8)
+p_summ <- compare_cn_track_summary(multi_esti, 
+                                   samples_to_plot = c(unlist(types_df$by_cn$`6x`),types_df$aneuploid,types_df$segmental), 
+                                   gray_CN = 4)
+p_summ
 
 # CNV profiles after
-compare_cn_track(hmm_CN = re_multi_esti_filtered,
-                 samples_to_plot = samples[1:50],
-                 facet_ncol = 8)
+p_summ <- compare_cn_track_summary(re_multi_esti, 
+                                   samples_to_plot = c(unlist(types_df$by_cn$`6x`),types_df$aneuploid,types_df$segmental), 
+                                   gray_CN = 4)
+p_summ
+
+# CNV profiles after filtering of non euploid 4x samples
+types_after <- count_types(re_multi_esti_filtered)
+p_summ <- compare_cn_track_summary(re_multi_esti_filtered, 
+                                   samples_to_plot = c(unlist(types_after$by_cn$`6x`),
+                                                       types_after$aneuploid,
+                                                       types_after$segmental), 
+                                   gray_CN = 4)
+p_summ
 ```
 
 For this dataset, there are a few changes for some samples. 
@@ -704,9 +744,9 @@ the CNV. You can further explore tweaking the other parameters,
 for example, increasing the number of markers in the windows to better fit the mixed models on the BAF distributions:
 
 ```{r}
-plot_karyotype(multi_esti_filtered, sample_name = "85-177", nrow = 2, color_by = "post_max_CN")
+plot_karyotype(re_multi_esti, sample_name = "85-177", nrow = 2, color_by = "post_max_CN")
 
-p <- plot_cn_track(hmm_CN = multi_esti_filtered,
+p <- plot_cn_track(hmm_CN = re_multi_esti,
                    qploidy_standarize_result = re_qploidy_standardization,
                    sample_id = "85-177",
                    show_window_lines = TRUE)
@@ -736,7 +776,7 @@ Once you get to a conclusion with results better explain the patterns, you can u
 HMM object by using the functions:
 
 ```{r}
-final_res <- update_hmm_CN_multi(re_multi_esti_filtered, 
+res_edited <- update_hmm_CN_multi(re_multi_esti, 
                                  res_tweak, 
                                  rm_sample = TRUE)
 ```
@@ -751,7 +791,7 @@ Generate CNV plots for all samples in batches:
 ```{r, eval=FALSE}
 n_plots_by_page <- c(seq(1, length(samples), by = 40), length(samples))
 for(i in 1:(length(n_plots_by_page) -1)){
-  comp_p <- compare_cn_track(hmm_CN = final_res,
+  comp_p <- compare_cn_track(hmm_CN = re_multi_esti_filtered,
                              samples_to_plot = samples[n_plots_by_page[[i]]:n_plots_by_page[i+1]],
                              facet_ncol = 12)
   ggsave(comp_p, filename = paste0("Samples_", n_plots_by_page[i], "_", n_plots_by_page[i +1], ".png"), height = 10, width = 11)
@@ -774,13 +814,13 @@ The resulted objects from function `update_hmm_CN_multi`,
 class(res_tweak) # result from hmm_estimate_CN
 class(multi_esti) # result from hmm_estimate_CN_multi
 class(re_multi_esti_filtered) # result from hmm_estimate_CN_multi after re-standardization
-class(final_res)  # result from update_hmm_CN_multi
+class(res_edited)  # result from update_hmm_CN_multi
 ```
 
 Therefore, all of them can be exported by the function:
 
 ```{r}
-write_hmm_CN(final_res, prefix = "alfalfa_example")
+write_hmm_CN(re_multi_esti_filtered, prefix = "alfalfa_example")
 ```
 
 You will see three generated files:
@@ -792,7 +832,7 @@ You will see three generated files:
 You can read them back to R using the `read_hmm_CN` function:
 
 ```{r, eval=FALSE}
-final_res <- read_hmm_CN(by_marker_file = "alfalfa_example_by_marker.csv.gz",
+re_multi_esti_filtered <- read_hmm_CN(by_marker_file = "alfalfa_example_by_marker.csv.gz",
                          by_window_file = "alfalfa_example_by_window.csv.gz",
                          params_file = "alfalfa_example_params.rds")
 ```
@@ -814,17 +854,22 @@ for more information.
 Qploidy2 uses the BAF distributions to call dosages. See an example:
 
 ```{r}
-# res was generated by hmm_estimate_CN above, it contains only one sample 
-sample_name <- "85-17"
-baf <- final_res$by_marker$baf[final_res$by_marker$SampleName == sample_name]
+sample_name <- types_after$aneuploid[1]
+
+p <- plot_cn_track(re_multi_esti_filtered, sample_id = sample_name)
+p$arranged
+
+baf <- re_multi_esti_filtered$by_marker$baf[re_multi_esti_filtered$by_marker$SampleName == sample_name]
 
 selected_model <- select_best_baf_model(baf_vec =  baf, 
                                         sample = sample_name,
-                                        cn_grid= c(2,3,4),
+                                        cn_grid= c(2,3,4,5,6),
                                         plot = TRUE)
 
-dosages_one_sample <- call_BAF_dosages(baf, selected_model = selected_model, plot=TRUE)
-head(dosages_one_sample$data)
+dosages_one_sample <- call_BAF_dosages(baf, 
+                                       selected_model = selected_model, 
+                                       plot=TRUE)
+dosages_one_sample$data[10:20,]
 
 dosages_one_sample$plot
 ```
@@ -832,15 +877,16 @@ dosages_one_sample$plot
 Call dosages for all samples considering the copy number estimated:
 
 ```{r}
-dosages <- call_hmm_dosages(hmm_CN = final_res, n.cores = 2)
+dosages <- call_hmm_dosages(hmm_CN = re_multi_esti_filtered, 
+                            cn_grid = 2:6,
+                            n.cores = 2)
 head(dosages)
 ```
 
 Once you run the dosage call, you can color the karyotype by the dosage or dosage likelihoods:
 
 ```{r}
-plot_karyotype(dosages, sample_name = "85-182", nrow = 2, color_by = "dosage")
-plot_karyotype(dosages, sample_name = "85-182", nrow = 2, color_by = "post_max_dosage")
+plot_karyotype(dosages, sample_name = sample_name, nrow = 2, color_by = "dosage")
 ```
 
 # Export results
@@ -849,18 +895,18 @@ plot_karyotype(dosages, sample_name = "85-182", nrow = 2, color_by = "post_max_d
 
 ```{r}
 # By chromosome
-summ_hmm_chr <- summarize_cn_mode(final_res, level = "chromosome")
+summ_hmm_chr <- summarize_cn_mode(re_multi_esti_filtered, level = "chromosome")
 head(summ_hmm_chr)
 
 # By sample
-summ_hmm_sample <- summarize_cn_mode(final_res, level = "sample")
+summ_hmm_sample <- summarize_cn_mode(re_multi_esti_filtered, level = "sample")
 head(summ_hmm_sample)
 
 # By window
-head(final_res$by_window)
+head(re_multi_esti_filtered$by_window)
 
 # By marker
-head(final_res$by_marker)
+head(re_multi_esti_filtered$by_marker)
 ```
 
 You can use any of your favorite R table export functions to generate a file from those data.frames:
@@ -868,8 +914,8 @@ You can use any of your favorite R table export functions to generate a file fro
 ```{r, eval=FALSE}
 write.csv(summ_hmm_chr, file = "CN_by_sample.csv")
 write.csv(summ_hmm_sample, file = "CN_chromosome.csv")
-write.csv(final_res$by_window, file = "CN_by_window.csv")
-write.csv(final_res$by_marker, file = "CN_by_marker.csv")
+write.csv(re_multi_esti_filtered$by_window, file = "CN_by_window.csv")
+write.csv(re_multi_esti_filtered$by_marker, file = "CN_by_marker.csv")
 ```
 
 ## Export to MAPpoly filter_aneuploidy function
@@ -880,8 +926,8 @@ It returns a data frame with one row per sample, indicating the estimated CN for
 `filter_aneuploidy()` uses to remove chromosomes from aneuploid regions before linkage map construction.
 
 ```{r}
-for_mappoly <- export_mappoly(final_res)
-head(for_mappoly)
+for_mappoly <- export_mappoly(re_multi_esti_filtered)
+for_mappoly[10:15,]
 ```
 
 ## karyotype notation
@@ -898,7 +944,7 @@ k_not <- karyotype_notation(dosages)
 head(k_not)
 
 # Example of sample with segmental CN
-k_not[which(k_not$SampleName == "85-72"),]
+k_not[which(k_not$SampleName == sample_name),]
 ```
 
 ## VCF format
@@ -912,10 +958,10 @@ You can read the VCF with vcfR and extract fields:
 ```{r}
 library(vcfR)
 vcf <- read.vcfR("alfalfa_Qploidy_CN_dosages.vcf")
-vcf@gt[1:5,1:5]
+vcf@gt[10:15,1:5]
 
 CN <- extract.gt(vcf, "CN")
-CN[1:5,1:5]
+CN[10:15,1:5]
 ```
 
 The VCF format dosages are adapted to the CN estimated by Qploidy2. For example, if the CN is 3, the dosages can be 0,1,2,3 and are represented as 0/0/0, 0/0/1, 0/1/1, 1/1/1. 
@@ -923,50 +969,62 @@ If the CN is 4, the dosages can be 0,1,2,3,4 and are represented as 0/0/0/0, 0/0
 
 ```{r}
 tri <- which(CN == "3", arr.ind = TRUE)
-CN[tri[1:5,1],25:30]
+CN[tri[10:15,1],25:30]
 
 GT <- extract.gt(vcf, "GT")
-GT[tri[1:5,1],25:30]
+GT[tri[10:15,1],25:30]
 ```
 
 The VCF contains the likelihood of each dosage call in the `PMD` field. The PMD is the probability of the most likely dosage call.
 ```{r}
 dosage_prob <- extract.gt(vcf, "PMD")
-dosage_prob[1:5,1:5]
-dosage_prob[tri[1:5,1],25:30]
+dosage_prob[10:15,1:5]
+dosage_prob[tri[10:15,1],25:30]
 
 ```
 
 # How to cite
 
-### Qploidy - Standardization 
+Run `citation("Qploidy2")` in R for the references in BibTeX format.
+
+## Qploidy2: HMM and grid-approach BAF model selection
+
+Manuscript in preparation. Until it is published, please cite the software with its Research Resource Identifier, **RRID:SCR_028622**, and the package version you used:
+
+Taniguti, C. H. et al. Qploidy2: Estimation of large-scale copy number variation using genotyping
+data. Manuscript in preparation. R package available at https://github.com/Breeding-Insight/Qploidy2
+(RRID:SCR_028622).
+
+## Qploidy: standardization
 
 Taniguti, C. H., Lau, J., Hochhaus, T., Arias, D. C. L., Hokanson, S. C., Zlesak, D. C., Byrne, D. H.,
-Klein, P. E., & Riera-Lizarazu, O. (2025). Exploring chromosomal variations in garden roses: Insights 
-from high-density SNP array data and a new tool, Qploidy. The Plant Genome, e70044. 
+Klein, P. E., & Riera-Lizarazu, O. (2025). Exploring chromosomal variations in garden roses: Insights
+from high-density SNP array data and a new tool, Qploidy. The Plant Genome, e70044.
 https://doi.org/10.1002/tpg2.70044
 
-### Qploidy2 - HMM and grid approach BAF model selection
+## nQuack: EM-approach BAF model selection
 
-Manuscript in preparation. Please contact the author for more information.
-
-### nQuack - EM approach BAF model selection
-
-Gaynor, M., Landis, J., O'Connor, T., Laport, R., Doyle, J., Soltis, D., Ponciano, J., & Soltis, P. (2024). 
-"nQuack: An R package for predicting ploidal level from sequence data using site-based heterozygosity." 
-Applications in Plant Sciences, 12(4), e11606. doi:10.1002/aps3.11606
+Gaynor, M., Landis, J., O'Connor, T., Laport, R., Doyle, J., Soltis, D., Ponciano, J., & Soltis, P. (2024).
+nQuack: An R package for predicting ploidal level from sequence data using site-based heterozygosity.
+Applications in Plant Sciences, 12(4), e11606. https://doi.org/10.1002/aps3.11606
 
 # Acknowledgments
 
-### Qploidy version 1.0.0 
+## Qploidy version 1.0.0
 
-Funded in part by the Robert E. Basye Endowment in Rose Genetics, Dept. of Horticultural Sciences, 
-Texas A&M University, and USDA’s National Institute of Food and Agriculture (NIFA), Specialty Crop 
-Research Initiative (SCRI) projects: ‘‘Tools for Genomics-Assisted Breeding in Polyploids: Development 
-of a Community Resource’’ (Award No. 2020-51181-32156); and ‘‘Developing Sustainable Rose Landscapes via 
-Rose Rosette Disease Education, Socioeconomic Assessments, and Breeding RRD-Resistant Roses with Stable 
-Black Spot Resistance’’ (Award No. 2022-51181-38330).
+This work was funded in part by the Robert E. Basye Endowment in Rose Genetics, Dept. of Horticultural Sciences, Texas A&M University, and by USDA's National Institute of Food and Agriculture (NIFA) Specialty Crop Research Initiative (SCRI) projects "Tools for Genomics-Assisted Breeding in Polyploids: Development of a Community Resource" (Award No. 2020-51181-32156) and "Developing Sustainable Rose Landscapes via Rose Rosette Disease Education, Socioeconomic Assessments, and Breeding RRD-Resistant Roses with Stable Black Spot Resistance" (Award No. 2022-51181-38330).
 
-### Qploidy versions > 1.0.0 and Qploidy2 
+## Qploidy versions after 1.0.0 and Qploidy2
 
 Supported by [Breeding Insight](https://www.breedinginsight.org/).
+
+## Use of AI tools
+
+Parts of the code, unit tests, and documentation of `Qploidy2` were developed with the
+assistance of [GitHub Copilot](https://github.com/features/copilot) and
+[Claude Code](https://claude.com/claude-code) (Anthropic; Claude Opus and Sonnet models),
+used for code review, bug fixing, implementing features specified by the authors, writing
+tests, and drafting documentation. All AI-assisted changes were reviewed, tested, and
+approved by the package authors, who take full responsibility for the code and its
+scientific content.
+

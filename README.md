@@ -16,7 +16,7 @@
 
 **`Qploidy2`** is an R package for estimating large-scale copy number variation, ploidy, and aneuploidy from genotyping platform data.
 
-`Qploidy2` builds on the original [`Qploidy`](https://github.com/Cristianetaniguti/Qploidy) package. `Qploidy` focused on standardizing signals to reduce noise, and its ploidy estimates relied heavily on visual inspection of diagnostic plots. `Qploidy2` adds a multipoint Hidden Markov Model (HMM) that combines standardized allele ratios (BAF) with total depth or intensity (z-scores) to estimate copy number automatically and robustly.
+`Qploidy2` builds on the original [`Qploidy`](https://github.com/Cristianetaniguti/Qploidy) package. `Qploidy` focused on standardizing signals to reduce noise, and its ploidy estimates relied heavily on visual inspection of diagnostic plots. `Qploidy2` adds a multipoint Hidden Markov Model (HMM) that combines standardized allele depth ratios (BAF) with total depth or intensity (z-scores) to estimate copy number automatically and robustly.
 
 You can use `Qploidy`'s standardization within `Qploidy2`, or apply the HMM directly to your data when noise reduction isn't needed.
 
@@ -69,6 +69,7 @@ For choosing parameters, filtering samples, and re-standardizing, follow the [al
 * [Prepare input files](https://Breeding-Insight.github.io/Qploidy2/Prepare_inputs_Qploidy.html): building `data`, `genos`, and `geno.pos` from VCF, Axiom, or Illumina files.
 * [Aneuploidy detection with DArTag markers in an alfalfa F1 population](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html): large-scale copy number estimation in an alfalfa mapping population using DArTag sequencing data.
 * [Understanding CN reliability](https://Breeding-Insight.github.io/Qploidy2/CN_reliability_tutorial.html): What the score means and what to expect in common scenarios.
+* [Sex chromosomes in Qploidy2](https://Breeding-Insight.github.io/Qploidy2/Sex_chromosomes_tutorial.html): Inferring sex and sex-chromosome copy number with an XY example.
 * [Qploidy2 and nQuack integration](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html): the same population analyzed with nQuack's EM-based BAF model selection.
 
 ## Interactive visualization and curation of results

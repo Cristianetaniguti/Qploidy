@@ -84,7 +84,7 @@ standardize(
 \value{
 An object of class `qploidy_standardization` (list) with the following components:
   - info: Named vector of standardization parameters
-  - filters: Named vector summarizing how many markers were removed at each filtering step
+  - filters: Named vector summarizing how many markers were removed at each filtering step. `depth.rm` is the number of datapoints (marker-sample pairs) removed by `min.depth`/`max.depth`, out of `n.datapoints.start`
   - data: A data.frame containing merged BAF, Z-score, and genotype information by marker and sample
 }
 \description{

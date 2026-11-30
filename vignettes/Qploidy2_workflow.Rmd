@@ -16,48 +16,49 @@ knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>",
   message = FALSE,
-  warning = FALSE,
-  fig.align = "center",
-  fig.width = 7,
-  fig.height = 4,
-  dpi = 72,
-  out.width = "100%"
+  warning = FALSE
 )
 ```
 
-This vignette walks through a typical Qploidy2 analysis: data import,
-standardization, B-allele frequency (BAF) model selection, Hidden Markov Model
-(HMM) copy number (CN) estimation, filtering, and export.
+This vignette runs the basic Qploidy2 analysis: standardization, Hidden Markov
+Model (HMM) copy number (CN) estimation, a check of the reliability of the
+calls, filtering, and export. It uses a small simulated dataset shipped with
+the package (50 samples: 35 tetraploids, 5 diploids and 10 triploids; 1,000
+markers on two chromosomes), so it runs offline in seconds.
 
-To keep it fast, it uses a small simulated dataset shipped with the package:
-50 samples (35 tetraploids, 5 diploids and 10 triploids) and 1,000 markers on
-two chromosomes. For the same workflow on a real dataset, with batch-effect
-examples, re-standardization and sample-by-sample curation, see the
-[alfalfa tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html).
+Plots, diagnostics, other exports and the explanation of each step are in the
+online tutorials, which use real data:
 
-# When the method works
+* [Prepare input files](https://Breeding-Insight.github.io/Qploidy2/Prepare_inputs_Qploidy.html):
+  building the inputs from VCF, Axiom, or Illumina files.
+* [Alfalfa tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html):
+  a complete analysis of a real dataset, with raw-data checks, batch effects,
+  BAF model selection, diagnostic plots (`plot_cn_track()`,
+  `plot_karyotype()`, `compare_cn_track()`), re-standardization, single-sample
+  refinement, dosage calling, and all exports.
+* [Understanding CN reliability](https://Breeding-Insight.github.io/Qploidy2/CN_reliability_tutorial.html):
+  what `CN_reliability` means and what to expect in common scenarios.
+* [Qploidy2 and nQuack integration](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html):
+  the EM-based alternative to the grid BAF model selection, for sequencing
+  data.
 
-The standardization is effective when:
+# Strategy: run first, diagnose if needed
 
-* the markers come from Axiom or Illumina arrays, targeted sequencing (e.g.
-  DArTag, GTseq, AgriSeq) or whole-genome sequencing;
-* all samples followed the same library preparation protocol (no batch
-  effect; see [Check for batch effect](#check-for-batch-effect));
-* you know the ploidy of a subset of about 60 samples or more, or the most
-  common ploidy in the dataset;
-* the dataset includes heterozygous samples.
+Standardization and the HMM are fast for most datasets, so run them first and
+use `CN_reliability` to decide whether the results can be trusted:
 
-The BAF model selection and the HMM are effective when:
+* most samples have mean `CN_reliability` of 0.5 or more: filter, summarize
+  and export, as below;
+* many samples are below 0.5, or close to 0: the problem is usually upstream
+  (messy BAF, batch effect, wrong baseline ploidy, poor standardization
+  settings). Go through the diagnostics of the alfalfa tutorial, change the
+  settings, and run again.
 
-* the ratio or BAF distribution of a sample shows clear peaks;
-* the total depth (or z-score) shifts with the copy number;
-* the sample has heterozygous loci. Samples with less than 5% heterozygosity
-  are treated as haploid (CN = 1) and cannot be told apart from inbred lines
-  of higher CN;
-* sequencing depth is enough to resolve the dosages of the highest copy
-  number in the dataset;
-* there are enough markers. The more markers, the smaller the copy number
-  variation that can be detected.
+With many samples and markers, when each run takes long, run the first pass on
+a subset of samples, or go through the diagnostics first.
+
+The same workflow is available as an AI agent skill; see
+`?install_claude_skills`.
 
 # Input data
 
@@ -69,9 +70,9 @@ Qploidy2 uses three data frames:
 * `genos`: dosages of the reference samples, called for the known or most
   common ploidy. Only needed for standardization.
 
-`qploidy_read_vcf()` builds the three from a VCF with the `AD` field. See
-`vignette("Prepare_inputs_Qploidy")` for arrays and for VCFs without genotype
-calls.
+`qploidy_read_vcf()` builds the three from a VCF with the `AD` field. For
+arrays, and for VCFs without genotype calls, see
+[Prepare input files](https://Breeding-Insight.github.io/Qploidy2/Prepare_inputs_Qploidy.html).
 
 ```{r read}
 library(Qploidy2)
@@ -83,82 +84,29 @@ genos <- qploidy_read_vcf(vcf_path, geno = TRUE)
 geno.pos <- qploidy_read_vcf(vcf_path, geno.pos = TRUE)
 
 head(data, 3)
-head(genos, 3)
-head(geno.pos, 3)
 ```
-
-# Check the raw data
-
-`plot_raw()` shows, from top to bottom: heterozygosity by genomic window, the
-allele ratio along the genome, ratio histograms by chromosome and for the
-whole sample, and the total depth (or intensity) along the genome.
-
-```{r plot-raw, fig.width=10, fig.height=9}
-samples <- unique(data$SampleName)
-plot_raw(data = data, geno.pos = geno.pos, sample = "Tetraploid1")
-```
-
-If the histograms do not show clear peaks, standardize the data. If they
-already do, you can skip to [BAF model selection](#baf-model-selection) and
-use the raw ratios.
-
-## Check for batch effect
-
-Standardization assumes that each marker behaves the same way across samples.
-Samples processed in different plates, years or with different DNA extraction
-protocols may break this assumption, and should then be standardized
-separately and combined with `merge_qploidy_datas()`.
-
-`pca_plot()` draws a PCA of the total depth of each marker and sample,
-colored by a factor from a passport table. This dataset has no passport, so
-one is made up here to show the usage:
-
-```{r pca}
-set.seed(123)
-passport <- data.frame(
-  SampleName = samples,
-  year_seq = sample(c(2020, 2022, 2025), length(samples), replace = TRUE)
-)
-
-p <- pca_plot(
-  input = data, geno.pos = geno.pos, passport_file = passport,
-  group_column = "year_seq", sampleID_column = "SampleName", col2use = "R"
-)
-p$PC1xPC2
-```
-
-The samples do not group by year, so there is no sign of a batch effect. (The
-groups you do see here are the three ploidies, which differ in depth in this
-simulation.) The alfalfa tutorial shows how a real batch effect looks.
-
-Two other quick checks are available before standardization:
-`chromosome_level_test_plot_qploidy()` flags chromosomes whose depth departs
-from the population average, and `plot_heterozygosity()` gives an overview of
-the heterozygosity of every sample.
 
 # Standardization
 
 `standardize()` moves the allele-ratio cluster of each dosage to its expected
-position, marker by marker, using the reference samples in `genos`. After it,
-markers are comparable and can be combined along a chromosome.
+position, marker by marker, using the reference samples in `genos`. Main
+arguments:
 
 | Argument | Description |
 |---|---|
-| `genos` | Dosages of the reference samples |
-| `ploidy.standardization` | Ploidy used to call the dosages in `genos` |
-| `threshold.n.clusters` | Minimum number of dosage clusters a marker needs to be kept (at most ploidy + 1). Missing clusters are imputed |
+| `ploidy.standardization` | Ploidy used to call the dosages in `genos` (known or most common) |
+| `threshold.n.clusters` | Minimum number of dosage clusters a marker needs to be kept (at most ploidy + 1) |
 | `threshold.missing.geno` | Maximum fraction of missing data per marker |
-| `threshold.missing.sample` | Maximum fraction of missing data per sample |
-| `min.depth`, `max.depth` | Depth limits; data points outside them are set to missing. Important for sequencing data: look at `hist(data$R)` to choose them |
+| `min.depth`, `max.depth` | Depth limits for sequencing data; choose them from `summary(data$R)` |
 
-Here the sample names tell the ploidy, so the tetraploids are used as
-reference. Without such knowledge, keep all samples in `genos` and set
+Here the sample names tell the ploidy, so the tetraploids are the reference.
+Without such knowledge, keep all samples in `genos` and set
 `ploidy.standardization` to the most common ploidy.
 
 ```{r standardize}
 genos_ref <- genos[grep("Tetraploid", genos$SampleName), ]
 
-qploidy_standardization <- standardize(
+qploidy_std <- standardize(
   data = data,
   genos = genos_ref,
   geno.pos = geno.pos,
@@ -169,132 +117,65 @@ qploidy_standardization <- standardize(
   verbose = FALSE
 )
 
-qploidy_standardization
+qploidy_std
 ```
 
-The file written to `out_filename` can be reloaded in another session with
+The file written to `out_filename` can be reloaded with
 `read_qploidy_standardization()`.
-
-`plot_geno_by_marker()` shows what the standardization did to individual
-markers: observed cluster centers (red) are moved to the expected positions
-(blue).
-
-```{r geno-by-marker, fig.height=3}
-plot_geno_by_marker(qploidy_standardization, alpha = 0.3, marker = 1:3)
-```
-
-Compare the raw ratio and the standardized ratio (BAF) of a sample:
-
-```{r plot-standardization, fig.height=3}
-plot_qploidy_standardization(
-  x = qploidy_standardization, sample = "Triploid1",
-  type = c("Ratio_hist_overall", "BAF_hist_overall")
-)
-```
-
-See `?plot_qploidy_standardization` for the other plot types.
-
-# BAF model selection
-
-`select_best_baf_model()` fits mixture models for each candidate copy number
-to the BAF of a sample and ranks them by BIC. The best model gives the most
-likely ploidy of the sample and the starting parameters of the HMM.
-
-```{r baf-model}
-selected_model <- select_best_baf_model(
-  qploidy_standardization = qploidy_standardization,
-  sample = "Triploid1",
-  cn_grid = 2:4,
-  plot = TRUE
-)
-
-selected_model$plot
-head(selected_model$grid_results, 3)
-```
-
-This is the fast "grid" approach. `vignette("Qploidy2_nQuack_tutorial")`
-describes the alternative based on the EM algorithms of the nQuack package.
 
 # HMM copy number estimation
 
-## One sample
-
-`hmm_estimate_CN()` combines BAF and z-score along the genome to call the copy
-number of each window. Only list plausible copy numbers in `cn_grid`.
-
-```{r hmm-single}
-res <- hmm_estimate_CN(
-  qploidy_standarize_result = qploidy_standardization,
-  sample_id = "Triploid1",
-  cn_grid = 2:4,
-  verbose = FALSE
-)
-
-res$by_window[, c("Chr", "WindowID", "n_snps", "n_het", "CN_call",
-                  "post_max", "CN_reliability")]
-```
-
-The HMM uses the marker order of the reference genome, so results may change
-with another reference.
-
-`plot_cn_track()` shows the evidence and the call together. The CN segments
-in the bottom track are colored by `CN_reliability`, the probability that the
-call is correct (see `vignette("CN_reliability_tutorial")`).
-
-```{r cn-track, fig.width=10, fig.height=9}
-p <- plot_cn_track(
-  hmm_CN = res,
-  qploidy_standarize_result = qploidy_standardization,
-  sample_id = "Triploid1"
-)
-p$arranged
-```
-
-The panels are also returned one by one (`p$baf`, `p$z`, `p$cn`,
-`p$baf_dist`). `plot_karyotype()` gives a compact view, optionally colored
-with `color_by` (`"post_max_CN"`, `"w_baf"`, `"CN_reliability"`):
-
-```{r karyotype, fig.height=3}
-plot_karyotype(res, sample_name = "Triploid1", color_by = "CN_reliability")
-```
-
-## All samples
-
 `hmm_estimate_CN_multi()` selects the BAF model and runs the HMM for each
-sample. Increase `n_cores` for larger datasets.
+sample. List in `cn_grid` only the copy numbers you expect: every extra state
+adds false positives. Increase `n_cores` for larger datasets. For mixed-ploidy
+populations (`max_cn_dev`), sex chromosomes, or single-sample runs, see the
+alfalfa tutorial and `?hmm_estimate_CN`.
 
 ```{r hmm-multi}
 multi_esti <- hmm_estimate_CN_multi(
-  qploidy_standarize_result = qploidy_standardization,
+  qploidy_standarize_result = qploidy_std,
   sample_ids = "all",
   n_cores = 1,
   cn_grid = 2:4
 )
 ```
 
-```{r compare-track, fig.height=5}
-compare_cn_track(
-  hmm_CN = multi_esti,
-  samples_to_plot = samples[c(1:8, 36:43)],
-  facet_ncol = 8
-)
+# Check CN reliability
+
+`CN_reliability` (a column of `by_window`, from 0 to 1) reads as the
+probability that a window's CN call is correct. The suggested cutoff is 0.5,
+for windows and for the mean of each sample; the scale does not depend on
+ploidy, so the same cutoff works across ploidies. The `rel_*` columns of
+`by_window` show which check lowered a score (see `?hmm_estimate_CN` and
+[Understanding CN reliability](https://Breeding-Insight.github.io/Qploidy2/CN_reliability_tutorial.html)).
+
+```{r reliability}
+bw <- multi_esti$by_window
+mean_rel <- tapply(bw$CN_reliability, bw$Sample, mean, na.rm = TRUE)
+summary(mean_rel)
+names(mean_rel)[mean_rel < 0.5]
 ```
+
+In this simulated dataset every sample scores close to 1, so no sample needs
+diagnostics. `count_types()` lists the low samples in `$low_reliability`.
 
 # Filter calls
 
-`filter_hmm_CN()` sets to `NA` the calls that do not reach the thresholds.
-Plotting and export functions treat masked windows as missing.
+`filter_hmm_CN()` sets to `NA` the calls below the thresholds; plotting and
+export functions treat them as missing.
 
-* `min_CN_reliability`: the default `0.5` removes calls contradicted by BAF
-  and windows of failed samples. Depth-only calls (no heterozygous markers)
-  score at most `0.9`, so a higher threshold keeps only BAF-supported calls.
+* `min_CN_reliability = 0.5` (default) removes calls contradicted by BAF and
+  windows of failed samples. Depth-only calls score at most `0.9`, so a higher
+  threshold keeps only BAF-supported calls.
+* `min_mean_reliability = 0.5` also masks whole samples whose mean
+  reliability is below 0.5.
 * `min_post_max`: minimum HMM posterior of the called state.
 
 ```{r filter}
 multi_esti_filtered <- filter_hmm_CN(
   multi_esti,
   min_CN_reliability = 0.5,
-  min_post_max = 0.25
+  min_mean_reliability = 0.5
 )
 ```
 
@@ -302,88 +183,24 @@ multi_esti_filtered <- filter_hmm_CN(
 
 `count_types()` classifies each sample as euploid, aneuploid (a whole
 chromosome with another CN) or segmental (a chromosome with mixed CN), and
-returns the sample IDs of each class.
+returns the sample IDs of each class. `summarize_cn_mode()` reports the most
+common CN by sample or by chromosome.
 
-```{r count-types}
+```{r summaries}
 types <- count_types(multi_esti_filtered)
 types
-```
 
-`summarize_cn_mode()` reports the most common CN by sample or by chromosome:
-
-```{r summarize}
 summ_sample <- summarize_cn_mode(multi_esti_filtered, level = "sample")
 head(summ_sample)
-
-summ_chr <- summarize_cn_mode(multi_esti_filtered, level = "chromosome")
-head(summ_chr, 4)
-```
-
-`compare_cn_track_summary()` draws a samples-by-chromosomes matrix of the
-calls, useful to look at the aneuploid and segmental samples of a population.
-
-# Refine the analysis
-
-These steps are not run here; the alfalfa tutorial shows them on real data.
-
-Once the HMM has identified which samples have the common ploidy,
-`re_standardize()` repeats the standardization with them as reference, which
-can sharpen the BAF peaks:
-
-```{r re-standardize, eval=FALSE}
-re_qploidy_standardization <- re_standardize(
-  data = data,
-  geno.pos = geno.pos,
-  hmm_CN_multi = multi_esti_filtered,
-  use_estimated_dosages = TRUE,
-  ploidy.standardization = 4,
-  threshold.n.clusters = 4,
-  n.cores = 1,
-  out_filename = "re_standardization.tsv.gz"
-)
-```
-
-A sample that needs different parameters can be run again alone and put back
-in the multi-sample object:
-
-```{r update, eval=FALSE}
-res_tweak <- hmm_estimate_CN(
-  qploidy_standarize_result = qploidy_standardization,
-  sample_id = "Triploid1",
-  min_snps_per_window = 40,
-  cn_grid = 2:4
-)
-
-final_res <- update_hmm_CN_multi(multi_esti_filtered, res_tweak)
-```
-
-The likelihoods cannot detect every problem, so review the diagnostic plots
-of unexpected results. The
-[GenoBrew](https://github.com/Breeding-Insight/GenoBrew) Shiny app reads the
-files written by `write_hmm_CN()` and makes this curation interactive.
-
-# Call dosages
-
-Dosage calling is in beta and needs more testing. `call_hmm_dosages()` calls
-the dosage of every marker given the estimated copy number of its window:
-
-```{r dosages}
-dosages <- call_hmm_dosages(hmm_CN = multi_esti_filtered, n.cores = 1)
-
-print(
-  head(dosages[, c("MarkerName", "SampleName", "CN_call", "dosage",
-                   "post_max_dosage")], 4),
-  row.names = FALSE
-)
 ```
 
 # Export results
 
-All HMM results (`hmm_estimate_CN()`, `hmm_estimate_CN_multi()`,
-`update_hmm_CN_multi()`, `filter_hmm_CN()`) have class `hmm_CN` and are saved
-with `write_hmm_CN()`, which writes `<prefix>_by_marker.csv.gz`,
-`<prefix>_by_window.csv.gz` and `<prefix>_params.rds`. `read_hmm_CN()` reads
-them back.
+`write_hmm_CN()` saves an HMM result as `<prefix>_by_marker.csv.gz`,
+`<prefix>_by_window.csv.gz` and `<prefix>_params.rds`; `read_hmm_CN()` reads
+them back. These files can also be loaded in the
+[GenoBrew](https://github.com/Breeding-Insight/GenoBrew) Shiny app for
+interactive curation.
 
 ```{r write}
 prefix <- file.path(tempdir(), "example")
@@ -391,44 +208,53 @@ write_hmm_CN(multi_esti_filtered, prefix = prefix)
 list.files(tempdir(), pattern = "^example_")
 ```
 
-The tables `by_window` and `by_marker` of the object, and the summaries above,
-are plain data frames that can be saved with `write.csv()`.
-
-`karyotype_notation()` gives one row per sample and chromosome, with the
-position of segments whose CN differs from the sample ploidy:
-
-```{r notation}
-head(karyotype_notation(dosages), 4)
-```
-
-`export_mappoly()` formats the calls for `filter_aneuploidy()` of the MAPpoly
-package:
-
-```{r mappoly}
-head(export_mappoly(multi_esti_filtered), 4)
-```
-
-`export_VCF()` writes copy number and dosages to a VCF. Genotypes follow the
-estimated CN: a window with CN 3 has genotypes such as `0/0/1`, and one with
-CN 4 has `0/0/0/1`. The `PMD` field holds the probability of the dosage call.
-
-```{r vcf}
-vcf_out <- tempfile(fileext = ".vcf")
-export_VCF(dosages, file = vcf_out)
-
-vcf <- vcfR::read.vcfR(vcf_out, verbose = FALSE)
-vcfR::extract.gt(vcf, "CN")[1:3, c("Diploid1", "Triploid1", "Tetraploid1")]
-vcfR::extract.gt(vcf, "GT")[1:3, c("Diploid1", "Triploid1", "Tetraploid1")]
-```
+The summaries are plain data frames that can be saved with `write.csv()`.
+Dosage calling (`call_hmm_dosages()`), VCF export (`export_VCF()`), karyotype
+notation (`karyotype_notation()`), MAPpoly export (`export_mappoly()`) and
+splitting large outputs into batches are shown in the
+[alfalfa tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html).
 
 # How to cite
 
-Standardization: Taniguti, C. H., Lau, J., Hochhaus, T., Arias, D. C. L.,
-Hokanson, S. C., Zlesak, D. C., Byrne, D. H., Klein, P. E., &
-Riera-Lizarazu, O. (2025). Exploring chromosomal variations in garden roses:
-Insights from high-density SNP array data and a new tool, Qploidy. *The Plant
-Genome*, e70044. <https://doi.org/10.1002/tpg2.70044>
+Run `citation("Qploidy2")` in R for the references in BibTeX format.
 
-HMM and grid BAF model selection: manuscript in preparation.
+## Qploidy2: HMM and grid-approach BAF model selection
 
-See `citation("Qploidy2")`.
+Manuscript in preparation. Until it is published, please cite the software with its Research Resource Identifier, **RRID:SCR_028622**, and the package version you used:
+
+Taniguti, C. H. et al. Qploidy2: Estimation of large-scale copy number variation using genotyping
+data. Manuscript in preparation. R package available at https://github.com/Breeding-Insight/Qploidy2
+(RRID:SCR_028622).
+
+## Qploidy: standardization
+
+Taniguti, C. H., Lau, J., Hochhaus, T., Arias, D. C. L., Hokanson, S. C., Zlesak, D. C., Byrne, D. H.,
+Klein, P. E., & Riera-Lizarazu, O. (2025). Exploring chromosomal variations in garden roses: Insights
+from high-density SNP array data and a new tool, Qploidy. The Plant Genome, e70044.
+https://doi.org/10.1002/tpg2.70044
+
+## nQuack: EM-approach BAF model selection
+
+Gaynor, M., Landis, J., O'Connor, T., Laport, R., Doyle, J., Soltis, D., Ponciano, J., & Soltis, P. (2024).
+nQuack: An R package for predicting ploidal level from sequence data using site-based heterozygosity.
+Applications in Plant Sciences, 12(4), e11606. https://doi.org/10.1002/aps3.11606
+
+# Acknowledgments
+
+## Qploidy version 1.0.0
+
+This work was funded in part by the Robert E. Basye Endowment in Rose Genetics, Dept. of Horticultural Sciences, Texas A&M University, and by USDA's National Institute of Food and Agriculture (NIFA) Specialty Crop Research Initiative (SCRI) projects "Tools for Genomics-Assisted Breeding in Polyploids: Development of a Community Resource" (Award No. 2020-51181-32156) and "Developing Sustainable Rose Landscapes via Rose Rosette Disease Education, Socioeconomic Assessments, and Breeding RRD-Resistant Roses with Stable Black Spot Resistance" (Award No. 2022-51181-38330).
+
+## Qploidy versions after 1.0.0 and Qploidy2
+
+Supported by [Breeding Insight](https://www.breedinginsight.org/).
+
+## Use of AI tools
+
+Parts of the code, unit tests, and documentation of `Qploidy2` were developed with the
+assistance of [GitHub Copilot](https://github.com/features/copilot) and
+[Claude Code](https://claude.com/claude-code) (Anthropic; Claude Opus and Sonnet models),
+used for code review, bug fixing, implementing features specified by the authors, writing
+tests, and drafting documentation. All AI-assisted changes were reviewed, tested, and
+approved by the package authors, who take full responsibility for the code and its
+scientific content.

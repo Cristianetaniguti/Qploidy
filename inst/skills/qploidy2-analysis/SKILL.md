@@ -5,7 +5,7 @@ description: "Step-by-step workflow for running Qploidy2: quick standardization 
 
 # Qploidy2 Analysis Workflow
 
-This skill covers the analysis after input preparation (see `qploidy2-input-prep` for creating `data`, `genos`, and `genos.pos`). Narrative tutorials (installed with the package): `vignette("Qploidy2_workflow", package = "Qploidy2")` (grid route) and `vignette("Qploidy2_nQuack_tutorial", package = "Qploidy2")` (nQuack route, sequencing data only).
+This skill covers the analysis after input preparation (see `qploidy2-input-prep` for creating `data`, `genos`, and `genos.pos`). The same basic workflow runs offline in `vignette("Qploidy2_workflow", package = "Qploidy2")`. Full tutorials (online, real data): [alfalfa tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy_alfalfa_tutorial.html) (grid route) and [nQuack tutorial](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html) (sequencing data only).
 
 ## Workflow strategy: run first, diagnose if needed
 

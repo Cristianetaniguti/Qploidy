@@ -11,8 +11,10 @@ if (getRversion() >= "2.15.1") utils::globalVariables(c(
 #' @param file Path to output VCF file
 #'
 #' @importFrom data.table data.table setDT dcast fwrite setcolorder ':='
+#' @importFrom utils packageVersion
 #'
-#' @details The VCF INFO field will contain the mode of CN_call values for each marker. The FORMAT field will include GT (genotype), CN (copy number call), AD (allelic depths), BAF, Z, PMC (posterior max CN), PMD (posterior max dosage), PLC (Phred-scaled likelihoods for each tested CN state, comma-separated), and PLD (Phred-scaled likelihoods for each dosage from 0 to max CN, comma-separated; "." for impossible dosages). Genotypes are assigned based on the dosage and CN_call, with 1 representing the alternate allele and 0 representing the reference allele.
+#' @details The header records the Qploidy2 version that wrote the file
+#' (\code{##source=Qploidy2 v<version>}). The VCF INFO field will contain the mode of CN_call values for each marker. The FORMAT field will include GT (genotype), CN (copy number call), AD (allelic depths), BAF, Z, PMC (posterior max CN), PMD (posterior max dosage), PLC (Phred-scaled likelihoods for each tested CN state, comma-separated), and PLD (Phred-scaled likelihoods for each dosage from 0 to max CN, comma-separated; "." for impossible dosages). Genotypes are assigned based on the dosage and CN_call, with 1 representing the alternate allele and 0 representing the reference allele.
 #'
 #' @return The path to the written VCF file (invisible)
 #'
@@ -102,6 +104,7 @@ export_VCF <- function(hmm_dosage_calls, file) {
   # Prepare VCF header
   vcf_header <- c(
     "##fileformat=VCFv4.2",
+    paste0("##source=Qploidy2 v", packageVersion("Qploidy2")),
     "##INFO=<ID=CN,Number=1,Type=Integer,Description=Copy number call>",
     "##FORMAT=<ID=GT,Number=1,Type=String,Description=Genotype based on dosage and CN_call>",
     "##FORMAT=<ID=CN,Number=1,Type=Integer,Description=Copy number call>",

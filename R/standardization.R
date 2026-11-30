@@ -63,7 +63,7 @@ globalVariables(c("theta", "R", "geno", "Var1", "array.id",
 ##'
 ##' @return An object of class `qploidy_standardization` (list) with the following components:
 ##'   - info: Named vector of standardization parameters
-##'   - filters: Named vector summarizing how many markers were removed at each filtering step
+##'   - filters: Named vector summarizing how many markers were removed at each filtering step. `depth.rm` is the number of datapoints (marker-sample pairs) removed by `min.depth`/`max.depth`, out of `n.datapoints.start`
 ##'   - data: A data.frame containing merged BAF, Z-score, and genotype information by marker and sample
 ##'
 ##' @importFrom dplyr group_by summarize filter mutate inner_join full_join
@@ -224,6 +224,7 @@ standardize <- function(data = NULL,
   if(is.null(threshold.n.clusters)) threshold.n.clusters <- ploidy.standardization + 1
 
   ## Filter by depth (min.depth / max.depth)
+  n.datapoints.start <- nrow(data)
   depth.rm <- 0L
   if (!is.null(min.depth) || !is.null(max.depth)) {
     depth_mask <- rep(FALSE, nrow(data))
@@ -440,7 +441,8 @@ standardize <- function(data = NULL,
                                        clusters.rm= clusters.rm,
                                        no.geno.info.rm = no.geno.info,
                                        n.markers.end = length(unique(baf_melt$MarkerName)),
-                                       n.markers.zscore.end = n.markers.zscore.end),
+                                       n.markers.zscore.end = n.markers.zscore.end,
+                                       n.datapoints.start = n.datapoints.start),
                            data = qploidy_data), class = "qploidy_standardization")
 
   if(!is.null(out_filename)) {
@@ -497,10 +499,14 @@ print.qploidy_standardization <- function(x, ...){
 
   # depth.rm row (may be absent in older objects)
   has_depth_rm <- "depth.rm" %in% names(x$filters)
-  n_total_dp   <- if (has_depth_rm) {
-    # total datapoints not stored; show count only (no %)
-    as.numeric(x$filters["depth.rm"])
-  } else NULL
+  n_depth_rm   <- if (has_depth_rm) as.numeric(x$filters["depth.rm"]) else NULL
+  # total datapoints (absent in older objects): count only, no %
+  n_dp_start <- if ("n.datapoints.start" %in% names(x$filters)) {
+    as.numeric(x$filters["n.datapoints.start"])
+  } else NA_real_
+  depth_rm_pct <- if (has_depth_rm && !is.na(n_dp_start) && n_dp_start > 0) {
+    paste0("(", round(n_depth_rm / n_dp_start * 100, 2), " %)")
+  } else "-"
 
   # samples.rm row (may be absent in older objects)
   has_samples_rm <- "samples.rm" %in% names(x$filters)
@@ -524,7 +530,7 @@ print.qploidy_standardization <- function(x, ...){
     c2 = c(x$filters["n.markers.start"],
            n.individuals,
            "-",
-           if (has_depth_rm) n_total_dp,
+           if (has_depth_rm) n_depth_rm,
            if (has_samples_rm) as.numeric(x$filters["samples.rm"]),
            x$filters["miss.rm"],
            x$filters["clusters.rm"],
@@ -534,7 +540,7 @@ print.qploidy_standardization <- function(x, ...){
     c3 = c("(100%)",
            "-",
            paste0("(", x$filters["geno.prob.rm"], " %)"),
-           if (has_depth_rm) "-",
+           if (has_depth_rm) depth_rm_pct,
            if (has_samples_rm) "-",
            paste0("(", round(x$filters["miss.rm"]    / x$filters["n.markers.start"] * 100, 2), " %)"),
            paste0("(", round(x$filters["clusters.rm"] / x$filters["n.markers.start"] * 100, 2), " %)"),

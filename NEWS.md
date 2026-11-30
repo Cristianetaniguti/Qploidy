@@ -1,3 +1,12 @@
+# Qploidy2 1.27.0
+
+* Add tutorial explaining sex determination features
+* Polish other tutorials
+* Remove redundant vignettes, keep link to full tutorials
+* Organize skills to optmize token usage
+* Add percentage of removed datapoints by depth filtering in print.standardization
+* Add Qploidy2 version to generated VCF header by export_VCF
+
 # Qploidy2 1.26.1
 
 * The `qploidy2-analysis` agent skill now runs standardization and the HMM first and checks `CN_reliability` (suggested cutoff 0.5) before any diagnostics; raw data, batch-effect and standardization checks are needed only when reliability is low. To save agent tokens, the skill is split into a short `SKILL.md` and `references/` files (diagnostics, plots, HMM options, export) that are loaded only when needed. Installations made with earlier versions have only `SKILL.md`; reinstall with `install_claude_skills(overwrite = TRUE)`.
@@ -5,6 +14,7 @@
   * `install_claude_skills()` now copies the skills from the installed package, so they match the package version and no internet connection is needed. Before, it downloaded the latest `SKILL.md` files from GitHub. Arguments and defaults are unchanged; set `dest_dir` to install for another agent, e.g. `file.path(getwd(), ".agents", "skills")`.
   * The skills can also be installed with `npx skills add Breeding-Insight/Qploidy2` (see the README).
   * Earlier versions of `install_claude_skills()` download from `.claude/skills/` on GitHub, which now only links to `inst/skills/`; they will fail to download, so update the package to install the skills.
+* Vignettes: only `vignette("Qploidy2_workflow")` remains, now a short run of the basic workflow (standardization, HMM, CN reliability check, filtering, export) on the simulated dataset, with links to the online tutorials for plots, diagnostics, other exports and explanations. `vignette("Prepare_inputs_Qploidy")`, `vignette("CN_reliability_tutorial")` and `vignette("Qploidy2_nQuack_tutorial")` are removed; they duplicated the online tutorials ([Prepare input files](https://Breeding-Insight.github.io/Qploidy2/Prepare_inputs_Qploidy.html), [Understanding CN reliability](https://Breeding-Insight.github.io/Qploidy2/CN_reliability_tutorial.html), [Qploidy2 and nQuack integration](https://Breeding-Insight.github.io/Qploidy2/Qploidy2_nQuack_tutorial.html)), which are kept.
 
 * `CN_reliability` in `hmm_estimate_CN()`, `hmm_estimate_CN_nQuack()` and `hmm_estimate_CN_multi()` no longer drops with ploidy. Before, BAF peaks too close together to resolve counted against the call, so with the same BAF noise correct calls scored lower the higher the ploidy. On an empirical hemp panel the median was 0.95 at 2x, 0.38 at 4x and 0.06 at 5x. **Scores change, so thresholds chosen with 1.26.0 need to be revisited**; CN calls, `post_max` and the `post_CN*` columns are unchanged.
   * `rel_baf_fit` now sets how much of the score rests on BAF (`rel_baf_support × rel_baf_fit`). Poorly resolved peaks shift the score to depth instead of lowering it. BAF that fits another CN better (`rel_baf_agree`) still lowers the score, whatever the fit.
